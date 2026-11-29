@@ -1,0 +1,1169 @@
+{
+  "line_budget": 5000,
+  "rows": [
+    {
+      "file": "listening_store.py",
+      "lines": 474,
+      "classes": 2,
+      "functions": 9,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "lyrics_overlay.py",
+      "lines": 14120,
+      "classes": 19,
+      "functions": 178,
+      "hex_literals": [
+        {
+          "line": 6324,
+          "value": "#272e3b"
+        },
+        {
+          "line": 6325,
+          "value": "#1d222c"
+        },
+        {
+          "line": 6326,
+          "value": "#161a22"
+        },
+        {
+          "line": 6327,
+          "value": "#2b313e"
+        },
+        {
+          "line": 6328,
+          "value": "#20242e"
+        },
+        {
+          "line": 6332,
+          "value": "#070910"
+        },
+        {
+          "line": 4288,
+          "value": "#7dd3fc"
+        },
+        {
+          "line": 4289,
+          "value": "#c4b5fd"
+        },
+        {
+          "line": 6286,
+          "value": "#1DB954"
+        },
+        {
+          "line": 7012,
+          "value": "#15181f"
+        },
+        {
+          "line": 7012,
+          "value": "#dfe4ee"
+        },
+        {
+          "line": 7012,
+          "value": "#10131a"
+        },
+        {
+          "line": 7012,
+          "value": "#6f7787"
+        },
+        {
+          "line": 7128,
+          "value": "#9aa3b5"
+        },
+        {
+          "line": 7142,
+          "value": "#ffffff"
+        },
+        {
+          "line": 4355,
+          "value": "#7dd3fc"
+        },
+        {
+          "line": 4355,
+          "value": "#c4b5fd"
+        },
+        {
+          "line": 4356,
+          "value": "#5eead4"
+        },
+        {
+          "line": 4356,
+          "value": "#7dd3fc"
+        },
+        {
+          "line": 4357,
+          "value": "#bef264"
+        },
+        {
+          "line": 4357,
+          "value": "#4ade80"
+        },
+        {
+          "line": 4358,
+          "value": "#34d399"
+        },
+        {
+          "line": 4358,
+          "value": "#a3e635"
+        },
+        {
+          "line": 4359,
+          "value": "#6ee7b7"
+        },
+        {
+          "line": 4359,
+          "value": "#93c5fd"
+        },
+        {
+          "line": 4360,
+          "value": "#93c5fd"
+        },
+        {
+          "line": 4360,
+          "value": "#e0f2fe"
+        },
+        {
+          "line": 4361,
+          "value": "#c4b5fd"
+        },
+        {
+          "line": 4361,
+          "value": "#f0abfc"
+        },
+        {
+          "line": 4362,
+          "value": "#a78bfa"
+        },
+        {
+          "line": 4362,
+          "value": "#818cf8"
+        },
+        {
+          "line": 4363,
+          "value": "#fb7185"
+        },
+        {
+          "line": 4363,
+          "value": "#e879f9"
+        },
+        {
+          "line": 4364,
+          "value": "#fda4af"
+        },
+        {
+          "line": 4364,
+          "value": "#f0abfc"
+        },
+        {
+          "line": 4365,
+          "value": "#fdba74"
+        },
+        {
+          "line": 4365,
+          "value": "#f472b6"
+        },
+        {
+          "line": 4366,
+          "value": "#fca5a5"
+        },
+        {
+          "line": 4366,
+          "value": "#fdba74"
+        },
+        {
+          "line": 4367,
+          "value": "#fcd34d"
+        },
+        {
+          "line": 4367,
+          "value": "#fb923c"
+        },
+        {
+          "line": 4368,
+          "value": "#cbd5e1"
+        },
+        {
+          "line": 4368,
+          "value": "#94a3b8"
+        },
+        {
+          "line": 13539,
+          "value": "#D6DCE8"
+        },
+        {
+          "line": 13660,
+          "value": "#dfe4ee"
+        },
+        {
+          "line": 13660,
+          "value": "#1b202a"
+        },
+        {
+          "line": 13660,
+          "value": "#131720"
+        },
+        {
+          "line": 13660,
+          "value": "#0c0f15"
+        },
+        {
+          "line": 13660,
+          "value": "#0f1116"
+        },
+        {
+          "line": 13660,
+          "value": "#0f1116"
+        },
+        {
+          "line": 13660,
+          "value": "#f2f5fa"
+        },
+        {
+          "line": 13660,
+          "value": "#7f8798"
+        },
+        {
+          "line": 13660,
+          "value": "#98a0b2"
+        },
+        {
+          "line": 13660,
+          "value": "#79808f"
+        },
+        {
+          "line": 13660,
+          "value": "#838a99"
+        },
+        {
+          "line": 13660,
+          "value": "#2a2f3a"
+        },
+        {
+          "line": 13660,
+          "value": "#79808f"
+        },
+        {
+          "line": 13660,
+          "value": "#cfd6e4"
+        },
+        {
+          "line": 13660,
+          "value": "#c6cddb"
+        },
+        {
+          "line": 13660,
+          "value": "#838a99"
+        },
+        {
+          "line": 13660,
+          "value": "#dfe4ee"
+        },
+        {
+          "line": 13660,
+          "value": "#d6dbe6"
+        },
+        {
+          "line": 13660,
+          "value": "#7d8595"
+        },
+        {
+          "line": 13660,
+          "value": "#0d1015"
+        },
+        {
+          "line": 13660,
+          "value": "#141821"
+        },
+        {
+          "line": 13660,
+          "value": "#96a0b3"
+        },
+        {
+          "line": 13660,
+          "value": "#1e222b"
+        },
+        {
+          "line": 13660,
+          "value": "#dfe4ee"
+        },
+        {
+          "line": 13660,
+          "value": "#10131a"
+        },
+        {
+          "line": 13660,
+          "value": "#e6ebf4"
+        },
+        {
+          "line": 13660,
+          "value": "#ffffff"
+        },
+        {
+          "line": 13660,
+          "value": "#6b7280"
+        },
+        {
+          "line": 13660,
+          "value": "#98a0b2"
+        },
+        {
+          "line": 13660,
+          "value": "#fcd34d"
+        },
+        {
+          "line": 13660,
+          "value": "#10131a"
+        },
+        {
+          "line": 13660,
+          "value": "#ffffff"
+        },
+        {
+          "line": 13660,
+          "value": "#eef1f7"
+        },
+        {
+          "line": 13660,
+          "value": "#10131a"
+        },
+        {
+          "line": 13660,
+          "value": "#10131a"
+        },
+        {
+          "line": 13660,
+          "value": "#10131a"
+        },
+        {
+          "line": 13660,
+          "value": "#10131a"
+        },
+        {
+          "line": 13660,
+          "value": "#10131a"
+        },
+        {
+          "line": 13660,
+          "value": "#9aa3b5"
+        },
+        {
+          "line": 13660,
+          "value": "#cfd6e4"
+        },
+        {
+          "line": 13660,
+          "value": "#8b93a5"
+        },
+        {
+          "line": 13660,
+          "value": "#191d26"
+        },
+        {
+          "line": 13660,
+          "value": "#f2f6fc"
+        },
+        {
+          "line": 13660,
+          "value": "#ffffff"
+        },
+        {
+          "line": 13660,
+          "value": "#1e222b"
+        },
+        {
+          "line": 13660,
+          "value": "#dfe4ee"
+        },
+        {
+          "line": 7250,
+          "value": "#15181f"
+        },
+        {
+          "line": 7250,
+          "value": "#dfe4ee"
+        },
+        {
+          "line": 7250,
+          "value": "#98a0b2"
+        },
+        {
+          "line": 7250,
+          "value": "#dfe4ee"
+        },
+        {
+          "line": 7250,
+          "value": "#ffffff"
+        },
+        {
+          "line": 7250,
+          "value": "#10131a"
+        },
+        {
+          "line": 7250,
+          "value": "#ffffff"
+        },
+        {
+          "line": 7349,
+          "value": "#14171f"
+        },
+        {
+          "line": 7349,
+          "value": "#f2f6fb"
+        },
+        {
+          "line": 7349,
+          "value": "#b8c4d4"
+        },
+        {
+          "line": 7349,
+          "value": "#0d1017"
+        },
+        {
+          "line": 7349,
+          "value": "#9fb0c3"
+        },
+        {
+          "line": 7349,
+          "value": "#e6ecf5"
+        },
+        {
+          "line": 11816,
+          "value": "#f2f6fc"
+        }
+      ],
+      "qcolor_literals": [
+        {
+          "line": 4288
+        },
+        {
+          "line": 4289
+        },
+        {
+          "line": 6286
+        },
+        {
+          "line": 7381
+        },
+        {
+          "line": 7068
+        },
+        {
+          "line": 7069
+        },
+        {
+          "line": 7365
+        },
+        {
+          "line": 9960
+        },
+        {
+          "line": 6860
+        },
+        {
+          "line": 7038
+        },
+        {
+          "line": 7053
+        },
+        {
+          "line": 7099
+        },
+        {
+          "line": 9751
+        },
+        {
+          "line": 9752
+        },
+        {
+          "line": 9945
+        },
+        {
+          "line": 9946
+        },
+        {
+          "line": 9947
+        },
+        {
+          "line": 9969
+        },
+        {
+          "line": 9973
+        },
+        {
+          "line": 10324
+        },
+        {
+          "line": 10325
+        },
+        {
+          "line": 10326
+        },
+        {
+          "line": 10327
+        },
+        {
+          "line": 10331
+        },
+        {
+          "line": 10332
+        },
+        {
+          "line": 10333
+        },
+        {
+          "line": 10334
+        },
+        {
+          "line": 10356
+        },
+        {
+          "line": 10460
+        },
+        {
+          "line": 10548
+        },
+        {
+          "line": 10549
+        },
+        {
+          "line": 10590
+        },
+        {
+          "line": 10684
+        },
+        {
+          "line": 10698
+        },
+        {
+          "line": 10699
+        },
+        {
+          "line": 10700
+        },
+        {
+          "line": 10701
+        },
+        {
+          "line": 10702
+        },
+        {
+          "line": 10729
+        },
+        {
+          "line": 10749
+        },
+        {
+          "line": 10750
+        },
+        {
+          "line": 10789
+        },
+        {
+          "line": 10925
+        },
+        {
+          "line": 10944
+        },
+        {
+          "line": 11021
+        },
+        {
+          "line": 11025
+        },
+        {
+          "line": 11447
+        },
+        {
+          "line": 11472
+        },
+        {
+          "line": 11474
+        },
+        {
+          "line": 11650
+        },
+        {
+          "line": 11651
+        },
+        {
+          "line": 11652
+        },
+        {
+          "line": 11653
+        },
+        {
+          "line": 11654
+        },
+        {
+          "line": 11671
+        },
+        {
+          "line": 12099
+        },
+        {
+          "line": 12266
+        },
+        {
+          "line": 12266
+        },
+        {
+          "line": 12267
+        },
+        {
+          "line": 12409
+        },
+        {
+          "line": 13380
+        },
+        {
+          "line": 13543
+        },
+        {
+          "line": 7859
+        },
+        {
+          "line": 9949
+        },
+        {
+          "line": 10426
+        },
+        {
+          "line": 10507
+        },
+        {
+          "line": 10510
+        },
+        {
+          "line": 10512
+        },
+        {
+          "line": 10533
+        },
+        {
+          "line": 10551
+        },
+        {
+          "line": 10555
+        },
+        {
+          "line": 10609
+        },
+        {
+          "line": 10687
+        },
+        {
+          "line": 10733
+        },
+        {
+          "line": 10736
+        },
+        {
+          "line": 10752
+        },
+        {
+          "line": 10756
+        },
+        {
+          "line": 10810
+        },
+        {
+          "line": 10964
+        },
+        {
+          "line": 10966
+        },
+        {
+          "line": 11006
+        },
+        {
+          "line": 11008
+        },
+        {
+          "line": 11017
+        },
+        {
+          "line": 11449
+        },
+        {
+          "line": 11464
+        },
+        {
+          "line": 11475
+        },
+        {
+          "line": 11656
+        },
+        {
+          "line": 11657
+        },
+        {
+          "line": 11658
+        },
+        {
+          "line": 11659
+        },
+        {
+          "line": 11660
+        },
+        {
+          "line": 11798
+        },
+        {
+          "line": 11799
+        },
+        {
+          "line": 13996
+        },
+        {
+          "line": 7863
+        },
+        {
+          "line": 7867
+        },
+        {
+          "line": 9957
+        },
+        {
+          "line": 10531
+        },
+        {
+          "line": 10534
+        },
+        {
+          "line": 11011
+        },
+        {
+          "line": 11452
+        },
+        {
+          "line": 11657
+        },
+        {
+          "line": 11802
+        },
+        {
+          "line": 11807
+        },
+        {
+          "line": 11811
+        },
+        {
+          "line": 11816
+        },
+        {
+          "line": 13484
+        }
+      ],
+      "network_imports": [
+        {
+          "line": 34,
+          "module": "urllib.parse"
+        },
+        {
+          "line": 35,
+          "module": "urllib.request"
+        },
+        {
+          "line": 1681,
+          "module": "urllib.parse"
+        }
+      ],
+      "oversize": true
+    },
+    {
+      "file": "lyrics_view.py",
+      "lines": 4947,
+      "classes": 25,
+      "functions": 58,
+      "hex_literals": [
+        {
+          "line": 46,
+          "value": "#1c2026"
+        },
+        {
+          "line": 47,
+          "value": "#6e716f"
+        },
+        {
+          "line": 48,
+          "value": "#faf8f3"
+        },
+        {
+          "line": 49,
+          "value": "#f2ede4"
+        },
+        {
+          "line": 50,
+          "value": "#C2410C"
+        },
+        {
+          "line": 51,
+          "value": "#080a0f"
+        },
+        {
+          "line": 52,
+          "value": "#151820"
+        },
+        {
+          "line": 58,
+          "value": "#888888"
+        },
+        {
+          "line": 1438,
+          "value": "#b9c0cd"
+        },
+        {
+          "line": 1439,
+          "value": "#ffffff"
+        },
+        {
+          "line": 2074,
+          "value": "#EF704D"
+        },
+        {
+          "line": 2652,
+          "value": "#ffffff"
+        },
+        {
+          "line": 2657,
+          "value": "#ffffff"
+        },
+        {
+          "line": 1555,
+          "value": "#4F4B44"
+        },
+        {
+          "line": 1765,
+          "value": "#ff7a4d"
+        },
+        {
+          "line": 1889,
+          "value": "#ff7a4d"
+        },
+        {
+          "line": 1924,
+          "value": "#14171e"
+        },
+        {
+          "line": 2464,
+          "value": "#2c3038"
+        },
+        {
+          "line": 2465,
+          "value": "#171a20"
+        },
+        {
+          "line": 2878,
+          "value": "#fffaf3"
+        },
+        {
+          "line": 3330,
+          "value": "#8A8A8F"
+        },
+        {
+          "line": 3331,
+          "value": "#625D55"
+        },
+        {
+          "line": 3369,
+          "value": "#F3F0E9"
+        },
+        {
+          "line": 3370,
+          "value": "#A6A6AB"
+        },
+        {
+          "line": 3371,
+          "value": "#B0ADA5"
+        },
+        {
+          "line": 2095,
+          "value": "#FFFFFF"
+        },
+        {
+          "line": 2098,
+          "value": "#A93618"
+        },
+        {
+          "line": 3711,
+          "value": "#ffffff"
+        },
+        {
+          "line": 3791,
+          "value": "#ffffff"
+        }
+      ],
+      "qcolor_literals": [
+        {
+          "line": 1464
+        },
+        {
+          "line": 1765
+        },
+        {
+          "line": 1768
+        },
+        {
+          "line": 1889
+        },
+        {
+          "line": 1924
+        },
+        {
+          "line": 1925
+        },
+        {
+          "line": 1926
+        },
+        {
+          "line": 2464
+        },
+        {
+          "line": 2465
+        },
+        {
+          "line": 2466
+        },
+        {
+          "line": 2467
+        },
+        {
+          "line": 2878
+        },
+        {
+          "line": 2879
+        },
+        {
+          "line": 3330
+        },
+        {
+          "line": 3331
+        },
+        {
+          "line": 3369
+        },
+        {
+          "line": 3370
+        },
+        {
+          "line": 3371
+        },
+        {
+          "line": 2095
+        },
+        {
+          "line": 2134
+        },
+        {
+          "line": 2141
+        },
+        {
+          "line": 2141
+        },
+        {
+          "line": 2910
+        },
+        {
+          "line": 1860
+        }
+      ],
+      "network_imports": [
+        {
+          "line": 14,
+          "module": "http.client"
+        },
+        {
+          "line": 21,
+          "module": "urllib.parse"
+        }
+      ],
+      "oversize": false
+    },
+    {
+      "file": "ui_glass.py",
+      "lines": 425,
+      "classes": 1,
+      "functions": 4,
+      "hex_literals": [],
+      "qcolor_literals": [
+        {
+          "line": 69
+        },
+        {
+          "line": 73
+        },
+        {
+          "line": 303
+        },
+        {
+          "line": 307
+        },
+        {
+          "line": 326
+        },
+        {
+          "line": 327
+        },
+        {
+          "line": 201
+        },
+        {
+          "line": 207
+        },
+        {
+          "line": 209
+        },
+        {
+          "line": 224
+        },
+        {
+          "line": 225
+        },
+        {
+          "line": 330
+        },
+        {
+          "line": 331
+        },
+        {
+          "line": 281
+        },
+        {
+          "line": 282
+        },
+        {
+          "line": 289
+        },
+        {
+          "line": 335
+        },
+        {
+          "line": 296
+        },
+        {
+          "line": 297
+        },
+        {
+          "line": 337
+        },
+        {
+          "line": 341
+        },
+        {
+          "line": 338
+        },
+        {
+          "line": 339
+        },
+        {
+          "line": 343
+        },
+        {
+          "line": 343
+        }
+      ],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui_theme.py",
+      "lines": 837,
+      "classes": 2,
+      "functions": 9,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/__init__.py",
+      "lines": 10,
+      "classes": 0,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/bootstrap.py",
+      "lines": 111,
+      "classes": 0,
+      "functions": 5,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [
+        {
+          "line": 10,
+          "module": "urllib.request"
+        }
+      ],
+      "oversize": false
+    },
+    {
+      "file": "app/context.py",
+      "lines": 80,
+      "classes": 2,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/lyrics_service.py",
+      "lines": 78,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/media_service.py",
+      "lines": 38,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/runtime.py",
+      "lines": 37,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/shell.py",
+      "lines": 124,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    }
+  ],
+  "totals": {
+    "lines": 21281,
+    "classes": 55,
+    "functions": 263,
+    "hex_literals": 133,
+    "qcolor_literals": 156,
+    "network_imports": 6,
+    "files": 12,
+    "oversize": [
+      "lyrics_overlay.py"
+    ]
+  }
+}
