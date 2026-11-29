@@ -2541,26 +2541,30 @@ def light_contrast_gate():
         return 0.299 * r + 0.587 * g + 0.114 * b
 
     light = T.THEMES["ink"]["light"]
-    bg = light.bg
     canvas = V.LyricsCanvas(lambda s: s)
     canvas.set_theme(light)
+    # 「正在播放」舞台固定为 QQ 音乐式深色封面背景，歌词对比度以舞台底色计算。
+    bg = canvas._bg
 
     # ---- 非当前歌词行：大字号 >= 3:1（远到第 5 行也不能掉下去）----
     for dist in range(1, 6):
+        ink = canvas._lyric_ink(255).red()
         ratio = T.contrast_ratio(
-            T.blend(light.text, bg, canvas._dim_alpha(dist) / 255.0), bg)
+            T.blend(QColor(ink, canvas._lyric_ink(255).green(),
+                           canvas._lyric_ink(255).blue()), bg,
+                       canvas._dim_alpha(dist) / 255.0), bg)
         assert ratio >= 3.0, \
-            "浅色第 %d 行歌词只有 %.2f:1（应 >= 3:1）" % (dist, ratio)
+            "舞台第 %d 行歌词只有 %.2f:1（应 >= 3:1）" % (dist, ratio)
 
     # ---- 当前行「未唱部分」也要看得见 ----
-    ghost = T.blend(light.text, bg, canvas._ghost_ink().alpha() / 255.0)
+    ghost = T.blend(canvas._text, bg, canvas._ghost_ink().alpha() / 255.0)
     assert T.contrast_ratio(ghost, bg) >= 3.0, "当前行未唱部分 < 3:1"
 
     # ---- 译文（13px 小字）：>= 4.5:1 ----
     tr = canvas._trans_ink(150)
     ratio = T.contrast_ratio(
-        T.blend(light.text_secondary, bg, tr.alpha() / 255.0), bg)
-    assert ratio >= 4.5, "译文只有 %.2f:1（应 >= 4.5:1）" % ratio
+        T.blend(canvas._text2, bg, tr.alpha() / 255.0), bg)
+    assert ratio >= 4.5, "舞台译文只有 %.2f:1（应 >= 4.5:1）" % ratio
 
     # ---- 封面取色的强调色：任意浅色封面都要压到 4.5:1 ----
     for hexc in ("#EF704D", "#F7A8B8", "#F2C14E", "#C9E4DE", "#FFFFFF"):

@@ -748,8 +748,7 @@ class StageBackdrop(QWidget):
         self._base = QColor(STAGE)
         self._scrim = QColor(7, 9, 12)
         self._dark = True
-        self._cover_cache_key = None
-        self._cover_cache_pix = None
+        self._immersive = False
         self._wash_cache_key = None
         self._wash_pix = None
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -757,78 +756,66 @@ class StageBackdrop(QWidget):
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
 
     def set_theme(self, theme):
-        self._base = _tc(theme.bg)
-        dark = theme.appearance != "light"
-        self._dark = dark
-        # Light themes keep the stage on the app palette instead of forcing a
-        # deep listening surface; lyric text switches to theme colours.
-        # Dark keeps the listening surface (sunken is the groove token and
-        # deliberately deeper than the card now, which would flatten the stage).
-        self._scrim = _tc(theme.surface if dark else theme.bg)
+        # 「正在播放」舞台固定为 QQ 音乐式的封面染深棕背景，不随浅色主题变浅。
+        # 这样浅色主题下舞台仍是沉浸听歌区，而侧栏/报告/历史/设置保持 Apple Music 风格。
+        self._base = QColor("#1b130c")
+        self._dark = True
+        self._scrim = QColor(10, 6, 3)
         self.update()
 
     def set_cover(self, cover):
         self.cover = cover
-        self._cover_cache_key = None
         self.update()
 
     def set_accent(self, color):
         self.accent = QColor(color)
         self.update()
 
-    def paintEvent(self, e):
-        # 整块舞台底是一次性画好的位图：封面压暗 + 主色晕 + 顶部渐变 + 唱片
-        # 纹路全是静态的。之前每帧重画三条全尺寸渐变（歌词 90ms 刷新一次，
-        # 等于每秒 11 次重算整屏），是界面/动画发卡的主要来源之一。
-        key = (self.width(), self.height(), round(self.devicePixelRatioF(), 2),
-               self.accent.rgb(), self._base.rgb(), self._scrim.rgb(),
-               self._dark,
-               self.cover.cacheKey() if self.cover is not None
-               and not self.cover.isNull() else 0)
-        if self._wash_cache_key != key or self._wash_pix is None:
-            self._wash_pix = self._render_wash()
-            self._wash_cache_key = key
-        QPainter(self).drawPixmap(0, 0, self._wash_pix)
+    def set_immersive(self, on: bool):
+        on = bool(on)
+        if on == self._immersive:
+            return
+        self._immersive = on
+        self._wash_cache_key = None
+        self.update()
 
-    def _render_wash(self):
+    def paintEvent(self, e):
+        pix = self.render_bg(self.width(), self.height())
+        QPainter(self).drawPixmap(0, 0, pix)
+
+    def render_bg(self, w: int, h: int) -> QPixmap:
+        """渲染专辑纯色舞台背景，缓存后复用。"""
+        w, h = max(1, int(w)), max(1, int(h))
+        key = (w, h, round(self.devicePixelRatioF(), 2),
+               self.accent.rgb(), self._base.rgb(), self._scrim.rgb(),
+               self._dark, self._immersive)
+        if self._wash_cache_key != key or self._wash_pix is None:
+            self._wash_pix = self._render_wash(w, h)
+            self._wash_cache_key = key
+        return self._wash_pix
+
+    def _render_wash(self, w: int, h: int):
+        # 舞台只铺专辑主色的纯色底，不再做封面模糊晕染：先压暗到足够托住白字，
+        # 再叠一层极轻的主色，保证换成浅色专辑时仍是沉浸听歌区而不是一片白。
         dpr = max(1.0, self.devicePixelRatioF())
-        w, h = max(1, self.width()), max(1, self.height())
         pix = QPixmap(int(w * dpr), int(h * dpr))
         pix.setDevicePixelRatio(dpr)
         p = QPainter(pix)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.fillRect(0, 0, w, h, self._base)
-        if self.cover is not None and not self.cover.isNull():
-            key = (self.cover.cacheKey(), w, h)
-            if self._cover_cache_key != key:
-                # 先缩到很小的图再放大回来 = 低成本近似高斯模糊：
-                # Apple Music 的氛围就是「封面模糊铺满」；旧版只是 22% 透明叠在
-                # 纯色上，基本看不出封面，所以显得没有氛围。
-                small = self.cover.scaled(
-                    max(48, w // 6), max(48, h // 6),
-                    Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-                self._cover_cache_pix = small.scaled(
-                    max(80, w), max(80, h),
-                    Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-                self._cover_cache_key = key
-            scaled = self._cover_cache_pix
-            src = QRectF((scaled.width() - w) / 2.0,
-                         (scaled.height() - h) / 2.0, w, h)
-            p.setOpacity(0.42 if self._dark else 0.20)
-            p.drawPixmap(QRectF(0, 0, w, h), scaled, src)
-            p.setOpacity(1.0)
-        wash = QRadialGradient(QPoint(int(w * 0.38), int(h * 0.42)),
-                               max(w, h) * 0.62)
         c = QColor(self.accent)
-        c.setAlpha(54)
-        wash.setColorAt(0.0, c)
-        c2 = QColor(self.accent)
-        c2.setAlpha(0)
-        wash.setColorAt(1.0, c2)
+        stage = QColor(c)
+        stage.setHsl(stage.hue(), min(stage.saturation(), 88),
+                     max(40, min(60, int(stage.lightness() * 0.62))))
+        p.fillRect(0, 0, w, h, stage)
+        wash = QRadialGradient(QPoint(int(w * 0.40), int(h * 0.40)),
+                               max(w, h) * 0.78)
+        wash.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), 18))
+        wash.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 0))
         p.fillRect(0, 0, w, h, wash)
         shade = QLinearGradient(0, 0, 0, h)
         c = QColor(self._scrim)
-        alphas = (95, 120, 190) if self._dark else (40, 64, 90)
+        alphas = (55, 70, 120) if self._dark else (40, 64, 90)
         c.setAlpha(alphas[0])
         shade.setColorAt(0.0, c)
         c.setAlpha(alphas[1])
@@ -837,15 +824,21 @@ class StageBackdrop(QWidget):
         shade.setColorAt(1.0, c)
         p.fillRect(0, 0, w, h, shade)
         if self._dark:
-            # 2-3% 同心唱片纹：空白处的低调签名
-            p.setPen(QPen(QColor(255, 255, 255, 7), 1))
+            # 2-3% 同心唱片纹：围绕唱片的低调签名。透明度随半径衰减，
+            # 别让远处的圆弧变成横穿歌词区的生硬大圆；沉浸模式封面已隐藏，
+            # 圆心改到舞台中心，纹理仍像从内容里荡开的涟漪。
             p.setBrush(Qt.NoBrush)
-            cx, cy = w * 0.26, h * 0.47
+            if self._immersive:
+                cx, cy = w * 0.5, h * 0.5
+            else:
+                cx, cy = w * 0.26, h * 0.47
             radius = 46
-            limit = max(w, h) * 0.72
+            limit = max(w, h) * 0.55
             while radius < limit:
+                fade = max(0.0, 1.0 - radius / limit)
+                p.setPen(QPen(QColor(255, 255, 255, int(round(8 * fade))), 1))
                 p.drawEllipse(QPointF(cx, cy), radius, radius)
-                radius += 18
+                radius += 16
         p.end()
         return pix
 
@@ -894,17 +887,19 @@ class LyricsCanvas(QWidget):
         self.setMinimumHeight(280)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setAttribute(Qt.WA_NoSystemBackground, True)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self._stage_bg_key = None
+        self._stage_bg_pix = None
         self._font_family = ""
         self._font_cache = {}
         self._content_rect = None
         self._immersive = False
         self._dark = True
         self._bg = QColor(ui_theme.VIEW_STAGE_BG)
-        self._text = QColor(238, 239, 242)
-        self._text2 = QColor(215, 218, 224)
+        # 深色舞台默认就是暖棕，墨色跟着用暖白，避免冷灰在棕底上发青。
+        self._text = QColor(242, 238, 230)
+        self._text2 = QColor(208, 202, 194)
+        self.backdrop = None
         # 滚动动画的专用时钟：只在有动画时跑（settled 就停表），与主窗口的
         # 刷新节奏解耦 —— 主窗口在非播放页只有 90ms 一拍，靠它驱动滚动会顿。
         self._anim_timer = QTimer(self)
@@ -1058,22 +1053,52 @@ class LyricsCanvas(QWidget):
         self._content_rect = (int(x), int(y), max(1, int(w)), max(1, int(h)))
         self.update()
 
+    def set_backdrop(self, backdrop):
+        """让歌词面板直接持有舞台背景渲染器。
+
+        歌词面板不透明且覆盖整个舞台：滚动时只重绘歌词文本，舞台背景
+        由缓存位图直接贴上，不再触发父舞台整块重绘（原来透明歌词层会
+        迫使 Qt 每帧重画整屏背景，是上下滑动卡顿的主因）。
+        """
+        self.backdrop = backdrop
+        self._stage_bg_key = None
+        self._stage_bg_pix = None
+        self.update()
+
+    def _paint_stage_bg(self, p: QPainter):
+        if self.backdrop is None:
+            return
+        w, h = self.width(), self.height()
+        key = (w, h, round(self.devicePixelRatioF(), 2),
+               self.accent.rgb(), self.backdrop.accent.rgb(),
+               self.backdrop._immersive)
+        if self._stage_bg_key != key or self._stage_bg_pix is None \
+                or self._stage_bg_pix.width() != w \
+                or self._stage_bg_pix.height() != h:
+            self._stage_bg_pix = self.backdrop.render_bg(w, h)
+            self._stage_bg_key = key
+        p.drawPixmap(0, 0, self._stage_bg_pix)
+
     def set_immersive(self, on: bool):
         on = bool(on)
         if on == getattr(self, "_immersive", False):
             return
         self._immersive = on
         self._line_h = 96.0 if on else 64.0
+        # 沉浸切换会改变舞台背景（刻痕圆心移动），背景位图要重渲。
+        self._stage_bg_key = None
         self.update()
 
     def set_theme(self, theme):
-        self._dark = theme.appearance != "light"
-        self._bg = _tc(theme.bg)
-        self._text = _tc(theme.text)
-        self._text2 = _tc(theme.text_secondary)
-        self.accent = _tc(theme.accent_fill if self._dark
-                             else theme.accent_text)
-        self._accent_text = _tc(theme.accent_text)
+        # 歌词直接落在 QQ 音乐式深色舞台，始终使用深底可读配色；
+        # _bg 与 StageBackdrop._base 同色，对比度门禁和实际底色一致。
+        self._dark = True
+        self._bg = QColor("#1b130c")
+        self._text = QColor(242, 238, 230)
+        self._text2 = QColor(208, 202, 194)
+        self.accent = _tc(theme.accent_fill)
+        self._accent_text = _tc(theme.accent_fill)
+        self._stage_bg_key = None
         self.update()
 
     def _readable_accent(self, color: QColor) -> QColor:
@@ -1122,12 +1147,12 @@ class LyricsCanvas(QWidget):
         lines out.
         """
         if self._dark:
-            return max(46, 150 - abs(dist) * 20)
+            return max(46, 150 - abs(dist) * 10)
         return max(145, 168 - abs(dist) * 10)
 
     def _ghost_ink(self) -> QColor:
         """Un-sung part of the current line: 3:1-ish, never dimmer than the wash."""
-        return self._lyric_ink(72 if self._dark else 150)
+        return self._lyric_ink(100 if self._dark else 150)
 
     def _trans_ink(self, alpha: int) -> QColor:
         """Translation colour for the current appearance.
@@ -1137,14 +1162,14 @@ class LyricsCanvas(QWidget):
         and never drops below 200/255.
         """
         if self._dark:
-            return QColor(206, 209, 215, max(38, alpha - 60))
+            return QColor(212, 206, 196, max(180, alpha - 10))
         color = QColor(self._text2)
         color.setAlpha(min(255, max(210, alpha + 40)))
         return color
 
     def _lyric_ink(self, alpha=255, secondary=False):
         if self._dark:
-            color = QColor(215, 218, 224) if secondary else QColor(238, 239, 242)
+            color = QColor(208, 202, 194) if secondary else QColor(242, 238, 230)
         else:
             color = QColor(self._text2 if secondary else self._text)
         color.setAlpha(int(alpha))
@@ -1300,6 +1325,8 @@ class LyricsCanvas(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
+        # 舞台背景先整块铺好（缓存位图，直接贴），滚动重绘时不再碰父舞台。
+        self._paint_stage_bg(p)
         cx, cy, cw, ch = self._content_geometry()
         p.save()
         p.setClipRect(QRectF(cx, cy, cw, ch))
@@ -1493,6 +1520,14 @@ class CoverArt(QWidget):
         self._ring.setAlpha(28 if dark else 40)
         self.update()
 
+    def set_stage_appearance(self, theme):
+        # 「正在播放」舞台固定深色，封面占位也保持深色可读，不跟随浅色主题。
+        self._placeholder_top = QColor("#2c2620")
+        self._placeholder_bottom = QColor("#1a140d")
+        self._placeholder_icon = QColor(255, 255, 255, 150)
+        self._ring = QColor(255, 255, 255, 28)
+        self.update()
+
     def set_cover(self, pix):
         self.pix = pix
         self.update()
@@ -1558,6 +1593,7 @@ class NowStage(QWidget):
         self.canvas.setAutoFillBackground(False)
         self.canvas.setStyleSheet(
             "QWidget#lyricCanvas{background:transparent;border:none;}")
+        self.canvas.set_backdrop(self.backdrop)
         self.canvas.setParent(self)
         self.canvas.seek_requested.connect(self.seek_requested.emit)
         self.canvas.setGeometry(0, 0, self.width(), self.height())
@@ -1645,6 +1681,7 @@ class NowStage(QWidget):
                        self.track_artist, self.bar):
             widget.setVisible(not on)
         self.canvas.set_immersive(on)
+        self.backdrop.set_immersive(on)
         self.immersive_btn.raise_()
         self._apply_layout()
 
@@ -1664,14 +1701,12 @@ class NowStage(QWidget):
         return b
 
     def _icon_color(self) -> str:
-        if self._theme is not None:
-            return self._theme.text
-        return ui_theme.VIEW_WHITE
+        # 播放条始终在深色舞台上，图标固定用浅色，不跟随浅色主题。
+        return "#f2ece3"
 
     def _on_accent_color(self) -> str:
-        if self._theme is not None:
-            return self._theme.on_accent
-        return ui_theme.VIEW_WHITE
+        # 主播放键在深色舞台的强调色按钮上，图标始终用浅色。
+        return "#ffffff"
 
     def _refresh_toggle_icon(self):
         color = self._on_accent_color()
@@ -1694,12 +1729,15 @@ class NowStage(QWidget):
     def set_theme(self, theme):
         self._theme = theme
         self.backdrop.set_theme(theme)
-        self.cover.set_theme(theme)
-        self.hero_cover.set_theme(theme)
+        # 舞台与封面占位固定深色，直接走舞台外观，不跟随浅色主题。
+        self.cover.set_stage_appearance(theme)
+        self.hero_cover.set_stage_appearance(theme)
         self.canvas.set_theme(theme)
-        self.source.setStyleSheet("")
-        self.track_title.setStyleSheet("")
-        self.track_artist.setStyleSheet("")
+        stage_text = QColor("#f8f2e7")
+        stage_muted = QColor(255, 255, 255, 190)
+        self.source.setStyleSheet("color:%s;" % stage_muted.name())
+        self.track_title.setStyleSheet("color:%s;" % stage_text.name())
+        self.track_artist.setStyleSheet("color:%s;" % stage_muted.name())
         self.immersive_btn.set_theme(theme)
         self.immersive_btn.setIcon(_icon("expand", self._icon_color(), 15))
         self.b_prev.set_theme(theme)
@@ -1882,6 +1920,7 @@ class NowStage(QWidget):
         """
         self.canvas.accent = QColor(color)
         self.backdrop.set_accent(color)
+        self.canvas.update()
         self.hero_cover.setStyleSheet("")
 
 

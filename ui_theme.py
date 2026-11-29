@@ -685,22 +685,23 @@ QPushButton#quick:focus, QPushButton#stageghost:focus,
 QPushButton#dangerGhost:focus, QPushButton#ghost:focus {
     border: 2px solid $focus; }
 QPushButton#historyRow:focus { border-color: $focus; }
-QFrame#playbar { background: $glass_fill;
-                 border: 1px solid rgba(127,127,127,.14); border-radius: 24px; }
+QFrame#playbar { background: rgba(26,20,13,.66);
+                 border: 1px solid rgba(255,255,255,.10); border-radius: 24px; }
 QPushButton#playprimary { background: $accent_fill; border: 1px solid $glass_highlight;
                          border-radius: 23px; }
 QPushButton#playprimary:hover { background: $accent_hover; }
 QPushButton#playprimary:pressed { background: $accent_pressed; }
 QPushButton#playprimary:focus { border: 2px solid $focus; }
-QPushButton#playround { background: $glass_fill; border: 1px solid $glass_border;
+QPushButton#playround { background: rgba(255,255,255,.10); color: #f2ece3;
+                        border: 1px solid rgba(255,255,255,.16);
                         border-radius: 19px; }
 QPushButton#playround:hover { background: $glass_hover;
                               border-color: $glass_highlight; }
 QPushButton#playround:pressed { background: $glass_fill; }
 QPushButton#playround:focus { border: 2px solid $focus; }
-QLabel#bartitle { color: $text; font-size: 14px; font-weight: 700; }
-QLabel#barartist { color: $text_secondary; font-size: 12px; }
-QLabel#bartime { color: $text_secondary; font-size: 12px;
+QLabel#bartitle { color: #f8f2e7; font-size: 14px; font-weight: 700; }
+QLabel#barartist { color: rgba(255,255,255,.64); font-size: 12px; }
+QLabel#bartime { color: rgba(255,255,255,.72); font-size: 12px;
                  font-feature-settings: "tnum" 1; }
 QSlider#progress::groove:horizontal { height: 6px; background: rgba(120,120,128,.28);
                                       border-radius: 3px; }

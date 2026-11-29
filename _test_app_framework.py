@@ -317,8 +317,8 @@ theme = theme_manager.current()
 player.now.update_progress(10.0, 100.0, True)
 first_icon_key = player.now.b_toggle.icon().cacheKey()
 player.now.update_progress(11.0, 100.0, True)
-check("播放图标跟随 on_accent 而非硬编码白色",
-      player.now._toggle_icon_key == (True, theme.on_accent),
+check("播放图标在深色舞台保持白色可读",
+      player.now._toggle_icon_key == (True, "#ffffff"),
       player.now._toggle_icon_key)
 check("同状态 tick 不重建播放图标",
       player.now.b_toggle.icon().cacheKey() == first_icon_key)
