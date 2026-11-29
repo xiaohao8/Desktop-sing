@@ -1093,6 +1093,8 @@ _I18N_TABLES["en"].update({
     "在任意接入系统媒体控制的播放器中开始播放":
         "Start playback in any player that supports system media controls",
     "播放音乐后自动显示歌词": "Lyrics appear automatically when music starts",
+    "四种风格均极慢、低亮度、居中对称；按任意键或点击退出。":
+        "Four styles, all slow, dim and centered; press any key or click to exit.",
     "沉浸歌词": "Immersive lyrics",
     "退出沉浸": "Exit immersive",
     "本月已听": "This month",
