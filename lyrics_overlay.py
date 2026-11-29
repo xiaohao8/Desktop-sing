@@ -1301,6 +1301,10 @@ _I18N_TABLES["en"].update({
         "Tracks appear here after 20 seconds of playback.",
     "还没有足够的听歌记录。播放满 20 秒后才会开始统计。":
         "There is not enough listening history yet. Statistics begin after 20 seconds of playback.",
+    "还没有听歌记录": "No listening history yet",
+    "播放满 20 秒才会开始统计；报告只在本机计算，不上传。":
+        "Statistics start after 20 seconds of playback; reports are calculated on this PC only and never uploaded.",
+    "去听一首": "Play something",
     "● 本地统计 · 不上传": "● Local statistics · never uploaded",
     "仅本机记录": "Local history only",
     "查看缓存歌词": "View cached lyrics",
@@ -1425,6 +1429,10 @@ _I18N_TABLES["ja"].update({
         "20 秒以上再生すると、ここに曲が表示されます。",
     "还没有足够的听歌记录。播放满 20 秒后才会开始统计。":
         "まだ再生履歴が十分ではありません。20 秒再生すると集計が始まります。",
+    "还没有听歌记录": "再生履歴はまだありません",
+    "播放满 20 秒才会开始统计；报告只在本机计算，不上传。":
+        "20 秒以上再生すると集計が始まります。レポートはこの PC 内のみで計算され、アップロードされません。",
+    "去听一首": "曲を再生",
     "● 本地统计 · 不上传": "● ローカル統計 · アップロードなし",
     "仅本机记录": "ローカル記録のみ",
     "查看缓存歌词": "キャッシュ歌詞を表示",
@@ -7280,7 +7288,7 @@ class WelcomeDialog(QDialog):
         self._ov = overlay
         self.setWindowTitle("桌面歌词 · Desktop-sing")
         self.setWindowIcon(make_app_icon())
-        if flags & Qt.Widget:
+        if self.windowFlags() & Qt.Widget:
             self.setMinimumWidth(0)
         else:
             self.setMinimumWidth(520)
@@ -8854,6 +8862,7 @@ class LyricOverlay(QWidget):
 
     def _open_player(self):
         """Open the main player window; the desktop bar remains available as mini mode."""
+
         if self.window_shell is not None:
             return self.window_shell.open_player()
         try:
@@ -9354,6 +9363,7 @@ class LyricOverlay(QWidget):
             return
         if self._apply_cover_bytes(data):
             self._relayout()
+
 
     # ---------------- 翻译歌词 / 暂停淡出 ----------------
 
@@ -10152,20 +10162,27 @@ class LyricOverlay(QWidget):
             fm_t, fm_c, fm_n = QFontMetrics(f_t), QFontMetrics(f_c), QFontMetrics(f_n)
             pad, cov, gap = self._px(18), self._px(IOS_COVER), self._px(IOS_GAP)
             cov_w = (cov + gap) if self.show_cover else 0
-            avail = self._px(760) - pad * 2 - cov_w
-            w_c, w_n, w_tr, has_tr, has_nxt = self._song_text_metrics(
-                fm_c, fm_n, self._current_text or self._title_text())
-            w_text = max(min(w_c, avail),
-                         min(w_n, avail) if has_nxt else 0,
-                         min(w_tr, avail) if has_tr else 0,
-                         self._px(260))
-            w = pad * 2 + cov_w + w_text
-            h = 16 + fm_t.height() + 8 + fm_c.height()
-            if has_tr:
-                h += 4 + fm_n.height()
-            if has_nxt:
-                h += 4 + fm_n.height()
-            h += 30
+            # 宽度按「当前这句 + 译文 + 下一句 + 标题」贴合内容，而不是整首最宽的
+            # 那一句：否则一首歌里只要有一句很长，卡片就长期撑到最宽，当前句很短
+            # 时右边空出一大片，还占屏幕。换句时的宽度变化由 _relayout 的尺寸动画平滑。
+            avail = self._px(560)
+            cur = self._current_text or self._title_text()
+            w_c = min(fm_c.horizontalAdvance(cur), avail)
+            w_title = min(fm_t.horizontalAdvance(self._title_text()), avail)
+            w_tr = (min(fm_n.horizontalAdvance(self._tr_text() or ""), avail)
+                    if self.show_trans else 0)
+            w_n = (min(fm_n.horizontalAdvance(self._next_text or ""), avail)
+                   if self._next_text else 0)
+            w_text = max(w_title, w_c, w_tr, w_n, self._px(200))
+            w = min(pad * 2 + cov_w + w_text, self._px(620))
+            block_h = fm_t.height() + 10 + fm_c.height()
+            if w_tr:
+                block_h += 4 + fm_n.height()
+            if w_n:
+                block_h += 4 + fm_n.height()
+            # 高度取「封面 / 文字块」较高者 + 上下内边距 + 底部进度条区：
+            # 让封面与文字块都垂直居中，不再出现封面贴边、文字偏上。
+            h = max(cov, block_h) + 2 * pad + 12
             return w, h
         if self.style_mode == "vinyl":
             disc = self._px(VINYL_DISC)
@@ -10502,13 +10519,21 @@ class LyricOverlay(QWidget):
             p.drawRoundedRect(QRectF(track.left(), track.y(),
                                      max(h, track.width() * frac), h), h / 2, h / 2)
         if knob:
-            # 滑块加一圈深色细边，浅色壁纸/浅色轨道上也有边界（无卡片样式必需）
-            kr = h * 1.15
+            # iOS 风小白珠：主题色柔光晕 + （无卡片样式）深色垫边 + 白珠发丝描边
+            kx, ky = x + w * frac, y + h / 2
+            kr = h * 1.5
+            glow = QColor(c1 or self.accent1)
+            glow.setAlpha(60)
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(kx, ky), kr + 2.4, kr + 2.4)
             if dark_track:
-                p.setBrush(QColor(0, 0, 0, 110))
-                p.drawEllipse(QPointF(x + w * frac, y + h / 2), kr + 1.2, kr + 1.2)
+                p.setBrush(QColor(0, 0, 0, 96))
+                p.drawEllipse(QPointF(kx, ky), kr + 1.2, kr + 1.2)
             p.setBrush(QColor(255, 255, 255))
-            p.drawEllipse(QPointF(x + w * frac, y + h / 2), kr, kr)
+            p.setPen(QPen(QColor(0, 0, 0, 64), 0.8))
+            p.drawEllipse(QPointF(kx, ky), kr, kr)
+            p.setPen(Qt.NoPen)
         p.restore()
 
     # ---------------- 专辑卡片 ----------------
@@ -10535,16 +10560,24 @@ class LyricOverlay(QWidget):
                          self._font_reg(self._px(14)))
         fm_t, fm_c, fm_n = QFontMetrics(f_t), QFontMetrics(f_c), QFontMetrics(f_n)
         pad, cov, gap = self._px(18), self._px(IOS_COVER), self._px(IOS_GAP)
+        tr = self._tr_text()
+        block_h = fm_t.height() + 10 + fm_c.height()
+        if tr:
+            block_h += 4 + fm_n.height()
+        if self._next_text:
+            block_h += 4 + fm_n.height()
+        content_h = max(1.0, card.height() - 12)     # 底部预留进度条区
+        cover_y = card.y() + (content_h - cov) / 2.0
 
         x = m + pad
         if self.show_cover:
-            self._paint_cover(p, x, card.y() + pad, cov, 16)
+            self._paint_cover(p, x, cover_y, cov, 12)
             x += cov + gap
-        avail = card.right() - pad - x
+        avail = card.right() - pad - x - self._px(4)
 
-        y_t = card.y() + pad + fm_t.ascent()
-        y_c = y_t + fm_t.descent() + 8 + fm_c.ascent()
-        tr = self._tr_text()
+        text_top = card.y() + (content_h - block_h) / 2.0
+        y_t = text_top + fm_t.ascent()
+        y_c = y_t + fm_t.descent() + 10 + fm_c.ascent()
         y_row = y_c + fm_c.descent() + 6 + fm_n.ascent()
         y_tr = y_row if tr else 0.0
         if tr:
@@ -10554,7 +10587,7 @@ class LyricOverlay(QWidget):
         # 顶部小标题（iOS 式大写灰色小字）
         title = fm_t.elidedText(self._title_text(), Qt.ElideRight, max(60, avail))
         p.setFont(f_t)
-        p.setPen(QColor(235, 235, 245, 100))
+        p.setPen(QColor(235, 235, 245, 130))
         p.drawText(QPointF(x, y_t), title)
 
         p.save()
@@ -10580,9 +10613,9 @@ class LyricOverlay(QWidget):
         # 细进度条 + 圆点滑块 + 时间（iOS Now Playing 式）
         if self.duration > 0:
             frac = max(0.0, min(1.0, self._current_pos() / self.duration))
-            y_bar = card.bottom() - 22
+            y_bar = card.bottom() - 10
             bar_right = self._paint_time(p, card.right() - pad, y_bar - 2, frac)
-            self._draw_progress(p, x, y_bar, max(40.0, bar_right - x), frac, 4.0, knob=True)
+            self._draw_progress(p, x, y_bar, max(40.0, bar_right - x), frac, 3.0, knob=True)
 
     # ---------------- 黑胶唱片 ----------------
 
@@ -10961,9 +10994,13 @@ class LyricOverlay(QWidget):
                     want, want, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
                 self._cover_scaled_size = want
             scaled = self._cover_scaled
-            sx = x - (scaled.width() / 2 - size) / 2
-            sy = y - (scaled.height() / 2 - size) / 2
-            p.drawPixmap(QPointF(sx, sy), scaled)
+            # 从放大图里取「居中」的正方形区域再画到 size×size。旧代码直接把
+            # 2 倍大图从左上角贴上去、被圆角裁掉后只剩左上 1/4，看着就是
+            # 「封面裁切不对 / 放大偏了」。
+            src_x = max(0.0, (scaled.width() - want) / 2.0)
+            src_y = max(0.0, (scaled.height() - want) / 2.0)
+            p.drawPixmap(QRectF(x, y, size, size), scaled,
+                         QRectF(src_x, src_y, want, want))
         else:
             grad = QLinearGradient(x, y, x + size, y + size)
             grad.setColorAt(0, QColor(self.accent1.red(), self.accent1.green(),
@@ -13446,6 +13483,40 @@ class SettingsPanel(QWidget):
             color=(QColor(theme.on_accent) if theme is not None
                    else QColor(255, 255, 255, 250))))
 
+    def _style_combo_popups(self, theme):
+        """给 QComboBox 的弹出列表单独套主题样式。
+
+        弹出列表（QComboBox 的 view）是**独立顶层窗口**，不继承 SettingsPanel 自己的
+        stylesheet；不单独设就落回系统调色板——深色系统下是一块黑、字也看不见，
+        浅色下又发白。这里把列表本体的背景/文字/悬停/选中都按当前主题重设一遍
+        （外层容器透明交给 fix_combo_popup，避免四周白边）。
+        """
+        list_qss = (
+            "QListView { background:%s; color:%s; border:1px solid %s;"
+            " border-radius:10px; outline:none; padding:5px;"
+            " selection-background-color:%s; selection-color:%s; }"
+            " QListView::item { min-height:28px; padding:3px 9px; border-radius:7px; }"
+            " QListView::item:hover { background:%s; }"
+            % (theme.surface_raised, theme.text, theme.border,
+               theme.accent_fill, theme.on_accent, theme.surface_hover))
+        for cb in self.findChildren(QComboBox):
+            try:
+                view = cb.view()
+                if view is not None:
+                    view.setStyleSheet(list_qss)
+                    view.setTextElideMode(Qt.ElideNone)   # 选项名完整显示，不省略成「专…片」
+                # 下拉弹层宽度默认等于控件宽度；控件太窄时长选项会被截断。
+                # 下面把控件最小宽度按「最长选项 + 内边距 + 箭头」撑开。
+                fm = cb.fontMetrics()
+                longest = max((fm.horizontalAdvance(cb.itemText(i))
+                               for i in range(cb.count())), default=0)
+                need = longest + 56
+                if cb.minimumWidth() < need:
+                    cb.setMinimumWidth(need)
+                fix_combo_popup(cb)
+            except Exception:
+                pass
+
     def set_theme(self, theme):
         """Chrome accent follows the app theme; cover colour is content-only."""
         if theme is None:
@@ -13582,6 +13653,7 @@ class SettingsPanel(QWidget):
                          .replace("__SBH__", theme.scrollbar_handle)
                          .replace("__R_CARD__", str(UI_R_CARD)))
                 self.setStyleSheet(base + "\n" + extra + "\n" + arrow_rule)
+                self._style_combo_popups(theme)
                 return
             except Exception:
                 pass

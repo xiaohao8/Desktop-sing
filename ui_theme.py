@@ -453,8 +453,8 @@ QLabel#sidestatus[live="1"] { color: $success; }QPushButton#nav { text-align: le
                   color: $text_secondary; font-size: 13px; font-weight: 600; }
 QPushButton#nav:hover { background: $surface_hover; color: $text; }
 QPushButton#nav:pressed { background: $surface_hover; color: $text; }
-QPushButton#nav:checked { background: $accent_soft; color: $accent_text;
-                          font-weight: 700; }
+QPushButton#nav:checked { background: $surface_hover; color: $text;
+                          font-weight: 650; }
 QLabel#sidehead { color: $text_muted; font-size: $fs_eyebrowpx; font-weight: 700;
                   letter-spacing: 1px; }
 QLabel#sidecount { color: $text_muted; font-size: $fs_smallpx; }
@@ -470,7 +470,7 @@ QStackedWidget#stack { background: transparent; }
 QWidget#stage { background: $bg; }
 QLabel#stageeyebrow { color: $text_muted; font-size: $fs_eyebrowpx;
                       letter-spacing: 2px; font-weight: 700; }
-QLabel#stagetrack { color: $text; font-size: 28px; font-weight: 700; }
+QLabel#stagetrack { color: $text; font-size: 30px; font-weight: 700; }
 QLabel#stageartist { color: $text_secondary; font-size: 13px; }
 QPushButton#stageghost { background: $glass_fill; color: $text_secondary;
                          border: 1px solid $glass_border; border-radius: 12px;
@@ -481,7 +481,7 @@ QWidget#reportPage, QWidget#historyPage { background: $bg; }
 QWidget#reportScroll { background: $bg; border: none; }
 QWidget#reportBody { background: transparent; }
 QWidget#settingsPage { background: $bg; }
-QLabel#reportTitle { color: $text; font-size: 28px; font-weight: 700; }
+QLabel#reportTitle { color: $text; font-size: 32px; font-weight: 700; }
 QLabel#reportSub { color: $text_muted; font-size: 13px; }
 QPushButton#dangerGhost { background: $glass_fill; color: $danger;
                           border: 1px solid $danger; border-radius: 12px;
@@ -496,11 +496,12 @@ QLabel#heroChip { color: $accent_text; background: $accent_soft;
 QLabel#heroValue { color: $text; font-size: 56px; font-weight: 700; }
 QLabel#heroUnit { color: $text_muted; font-size: 12px; }
 QFrame#statTile, QFrame#reportCard {
-    background: $surface_raised;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 $surface_raised, stop:1 $surface);
     border: 1px solid $border; border-top-color: $border_strong;
-    border-radius: 16px; }
-QLabel#statValue { color: $text; font-size: 27px; font-weight: 700; }
-QLabel#statCaption { color: $text_muted; font-size: $fs_smallpx; }
+    border-radius: 24px; }
+QLabel#statValue { color: $text; font-size: 30px; font-weight: 700; }
+QLabel#statCaption { color: $text_secondary; font-size: 13px; }
 QLabel#cardHead { color: $text_muted; font-size: $fs_eyebrowpx; font-weight: 700;
                   letter-spacing: 1px; }
 QLabel#artistBig { color: $text; font-size: 24px; font-weight: 700; }
@@ -615,7 +616,7 @@ QPushButton#dangerGhost:focus, QPushButton#ghost:focus {
     border: 2px solid $focus; }
 QPushButton#historyRow:focus { border-color: $focus; }
 QFrame#playbar { background: $glass_fill;
-                 border: 1px solid $glass_border; border-radius: 24px; }
+                 border: 1px solid rgba(127,127,127,.14); border-radius: 24px; }
 QPushButton#playprimary { background: $accent_fill; border: 1px solid $glass_highlight;
                          border-radius: 23px; }
 QPushButton#playprimary:hover { background: $accent_hover; }
@@ -631,24 +632,28 @@ QLabel#bartitle { color: $text; font-size: 14px; font-weight: 700; }
 QLabel#barartist { color: $text_secondary; font-size: 12px; }
 QLabel#bartime { color: $text_secondary; font-size: 12px;
                  font-feature-settings: "tnum" 1; }
-QSlider#progress::groove:horizontal { height: 6px; background: rgba(120,120,128,.35);
+QSlider#progress::groove:horizontal { height: 6px; background: rgba(120,120,128,.28);
                                       border-radius: 3px; }
-QSlider#progress::sub-page:horizontal { background: $accent_fill; border-radius: 2px; }
-/* iOS 26 的进度旋钮是一颗小白珠，靠一条发丝描边定型；旧版是黑色竖条，
-   浅色下像卡了一根黑刺。 */
+QSlider#progress::sub-page:horizontal {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                stop:0 $accent_fill, stop:1 $accent_hover);
+    border-radius: 3px; }
+/* iOS 风小白珠：径向高光让它有立体感，一圈发丝描边定形，悬停略放大。 */
 QSlider#progress::handle:horizontal { width: 18px; height: 18px; margin: -7px 0;
                                      border-radius: 9px;
-                                     background: $on_accent;
-                                     border: 1px solid $border_strong; }
+                                     background: qradialgradient(cx:.36, cy:.32, radius:.95,
+                                                 fx:.36, fy:.32,
+                                                 stop:0 #FFFFFF, stop:1 #E9E9EC);
+                                     border: 1px solid rgba(0,0,0,.14); }
 QSlider#progress::handle:horizontal:hover { width: 20px; height: 20px; margin: -8px 0;
                                             border-radius: 10px;
-                                            background: $on_accent;
                                             border-color: $accent_fill; }
 QSlider#progress::handle:horizontal:focus { width: 20px; height: 20px; margin: -8px 0;
                                             border-radius: 10px;
                                             border: 2px solid $focus;
-                                            background: $on_accent; }
-QFrame#appearanceCard { background: $surface_raised;
+                                            background: #FFFFFF; }
+QFrame#appearanceCard { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                                    stop:0 $surface_raised, stop:1 $surface);
                         border: none;
                         border-radius: 24px; }
 QLabel#appearanceTitle { color: $text; font-size: 15px; font-weight: 700; }
@@ -665,7 +670,7 @@ QPushButton#appearanceSeg:hover { color: $text; }
 QPushButton#appearanceSeg:checked { color: $text; }
 QPushButton#appearanceSeg:focus { border: 2px solid $focus; }
 QPushButton#themeSwatch { background: $surface; border: 1px solid $border;
-                          border-radius: 16px; text-align: left;
+                          border-radius: 20px; text-align: left;
                           min-height: 96px; padding: 12px 14px; }
 QLabel#themeSwatchName { color: $text; font-size: 13px; font-weight: 650; }
 QLabel#themeSwatchCheck { color: $text; font-size: 13px; font-weight: 700; }
@@ -683,9 +688,20 @@ QLabel { color: $text; font-size: $fs_bodypx; background: transparent; }
 QLabel#wdtitle { color: $text; font-size: 17px; font-weight: 600; }
 QLabel#wdbody { color: $text_secondary; font-size: 13px; }
 QPushButton { background: $glass_fill; color: $text;
-              border: 1px solid $glass_border; border-radius: $r_controlpx;
-              padding: 6px 18px; min-width: 60px; }
+              border: 1px solid $glass_border; border-radius: 10px;
+              padding: 7px 18px; min-width: 60px; }
 QPushButton:hover { background: $glass_hover; border-color: $glass_highlight; }
+QComboBox { background: $surface_raised; color: $text;
+            border: 1px solid $border; border-radius: 10px;
+            padding: 5px 28px 5px 10px; min-height: 24px; }
+QComboBox:hover { border-color: $border_strong; }
+QComboBox:focus { border-color: $focus; }
+QComboBox::drop-down { border: none; width: 24px; }
+QComboBox QAbstractItemView { background: $surface_raised; color: $text;
+                              border: 1px solid $border; border-radius: 10px;
+                              padding: 4px; outline: none;
+                              selection-background-color: $surface_hover;
+                              selection-color: $text; }
 QPushButton:default { background: $accent_fill; color: $on_accent;
                       border: 1px solid $glass_highlight; font-weight: 700; }
 QPushButton:default:hover { background: $accent_hover; }
@@ -709,8 +725,8 @@ QMessageBox QLabel#qt_msgbox_informativelabel { color: $text_muted;
 QMenu { background: $surface_raised; color: $text;
         font-size: $fs_bodypx;
         border: 1px solid $border; border-radius: 10px; padding: 6px; }
-QMenu::item { padding: 7px 30px 7px 26px; border-radius: 7px; }
-QMenu::item:selected { background: $accent_fill; color: $on_accent; }
+QMenu::item { padding: 7px 28px 7px 24px; border-radius: 8px; }
+QMenu::item:selected { background: $surface_hover; color: $text; }
 QMenu::item:disabled { color: $text_disabled; }
 QMenu::separator { height: 1px; background: $divider; margin: 6px 10px; }
 QMenu::indicator { width: 14px; height: 14px; margin-left: 7px; }

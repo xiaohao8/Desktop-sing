@@ -1820,14 +1820,20 @@ class StageBackdrop(QWidget):
         if self.cover is not None and not self.cover.isNull():
             key = (self.cover.cacheKey(), w, h)
             if self._cover_cache_key != key:
-                self._cover_cache_pix = self.cover.scaled(
-                    max(80, w), max(80, h), Qt.KeepAspectRatioByExpanding,
-                    Qt.SmoothTransformation)
+                # 先缩到很小的图再放大回来 = 低成本近似高斯模糊：
+                # Apple Music 的氛围就是「封面模糊铺满」；旧版只是 22% 透明叠在
+                # 纯色上，基本看不出封面，所以显得没有氛围。
+                small = self.cover.scaled(
+                    max(48, w // 6), max(48, h // 6),
+                    Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                self._cover_cache_pix = small.scaled(
+                    max(80, w), max(80, h),
+                    Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
                 self._cover_cache_key = key
             scaled = self._cover_cache_pix
             src = QRectF((scaled.width() - w) / 2.0,
                          (scaled.height() - h) / 2.0, w, h)
-            p.setOpacity(0.22 if self._dark else 0.10)
+            p.setOpacity(0.42 if self._dark else 0.20)
             p.drawPixmap(QRectF(0, 0, w, h), scaled, src)
             p.setOpacity(1.0)
         wash = QRadialGradient(QPoint(int(w * 0.38), int(h * 0.42)),
@@ -2111,7 +2117,7 @@ class LyricsCanvas(QWidget):
         """
         if self._dark:
             return max(46, 150 - abs(dist) * 20)
-        return max(126, 148 - abs(dist) * 10)
+        return max(145, 168 - abs(dist) * 10)
 
     def _ghost_ink(self) -> QColor:
         """Un-sung part of the current line: 3:1-ish, never dimmer than the wash."""
@@ -2340,8 +2346,8 @@ class LyricsCanvas(QWidget):
                 p.setFont(f)
                 p.setPen(self._lyric_ink(alpha))
                 fm = QFontMetrics(f)
-                p.drawText(QRectF(24, y - 16, w - 48, 32),
-                           Qt.AlignLeft | Qt.AlignVCenter,
+                p.drawText(QRectF(0, y - 16, w, 32),
+                           Qt.AlignHCenter | Qt.AlignVCenter,
                            fm.elidedText(text, Qt.ElideRight, max(80, w - 48)))
                 tr = self.trans.get(i, "")
                 if tr and abs(dist) <= 1:
@@ -2349,8 +2355,8 @@ class LyricsCanvas(QWidget):
                     p.setFont(tf)
                     p.setPen(self._trans_ink(alpha))
                     fm2 = QFontMetrics(tf)
-                    p.drawText(QRectF(24, y + 20, w - 48, 20),
-                               Qt.AlignLeft | Qt.AlignVCenter,
+                    p.drawText(QRectF(0, y + 20, w, 20),
+                               Qt.AlignHCenter | Qt.AlignVCenter,
                                fm2.elidedText(tr, Qt.ElideRight, max(80, w - 48)))
 
         p.restore()
@@ -2363,7 +2369,7 @@ class LyricsCanvas(QWidget):
         ``next_y - 16`` with ``_line_h == 64``). The translation therefore has
         to end at ``y + 46`` so there is a 2px visual gap.
         """
-        return QRectF(24, y + 24, w - 48, 22)
+        return QRectF(0, y + 24, w, 22)
 
     def _paint_current(self, p, text, idx, y, w):
         if self._immersive:
@@ -2410,17 +2416,18 @@ class LyricsCanvas(QWidget):
         fm = QFontMetrics(f)
         shown = fm.elidedText(text, Qt.ElideRight, limit)
         rect_h = 62 if size >= 30 else 54
-        rect = QRectF(24, y - 30, w - 48, rect_h)
+        rect = QRectF(0, y - 30, w, rect_h)
         p.setFont(f)
         p.setPen(self._ghost_ink())
-        p.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, shown)
+        p.drawText(rect, Qt.AlignHCenter | Qt.AlignVCenter, shown)
         frac = self._line_fraction(idx)
         if frac > 0.0:
             p.save()
-            p.setClipRect(QRectF(rect.left(), rect.top(),
-                                 fm.horizontalAdvance(shown) * frac, rect.height()))
+            txt_w = fm.horizontalAdvance(shown)
+            txt_left = rect.center().x() - txt_w / 2.0
+            p.setClipRect(QRectF(txt_left, rect.top(), txt_w * frac, rect.height()))
             p.setPen(self.accent)
-            p.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, shown)
+            p.drawText(rect, Qt.AlignHCenter | Qt.AlignVCenter, shown)
             p.restore()
         tr = self.trans.get(idx, "")
         if tr:
@@ -2429,7 +2436,7 @@ class LyricsCanvas(QWidget):
             p.setPen(self._trans_ink(170))
             fm2 = QFontMetrics(tf)
             p.drawText(self._translation_rect(y, w),
-                       Qt.AlignLeft | Qt.AlignVCenter,
+                       Qt.AlignHCenter | Qt.AlignVCenter,
                        fm2.elidedText(tr, Qt.ElideRight, max(80, w - 48)))
 
     def _paint_empty(self, p, w, h):
@@ -2735,8 +2742,8 @@ class NowStage(QWidget):
             self.immersive_btn.adjustSize()
             self.immersive_btn.move(self.width() - self.immersive_btn.width() - 24, 16)
             bar_h = 100
-            self.bar.setGeometry(20, self.height() - bar_h - 14,
-                                 self.width() - 40, bar_h)
+            self.bar.setGeometry(16, self.height() - bar_h - 16,
+                                 self.width() - 32, bar_h)
             self.slider.setGeometry(24, 8, max(80, self.bar.width() - 48), 18)
             self.slider.raise_()
             return
@@ -2746,9 +2753,9 @@ class NowStage(QWidget):
         gap = 38
         side_margin = 32
         available_h = max(220, self.height() - top - bottom)
-        max_cover = max(180, min(360, available_h - 40))
+        max_cover = max(180, min(440, available_h - 40))
         cover_side = max(180, min(max_cover,
-                                  int(self.width() * 0.27), available_h))
+                                  int(self.width() * 0.34), available_h))
         self.hero_cover.setFixedSize(cover_side, cover_side)
         self.hero_cover.move(side_margin + 20,
                              top + max(0, (available_h - cover_side) // 2))
@@ -2772,7 +2779,7 @@ class NowStage(QWidget):
         self.immersive_btn.adjustSize()
         self.immersive_btn.move(self.width() - self.immersive_btn.width() - 24, 16)
         bar_h = 100
-        self.bar.setGeometry(20, self.height() - bar_h - 14, self.width() - 40, bar_h)
+        self.bar.setGeometry(16, self.height() - bar_h - 16, self.width() - 32, bar_h)
         self.slider.setGeometry(24, 8, max(80, self.bar.width() - 48), 18)
         self.slider.raise_()
 
@@ -2793,7 +2800,7 @@ class NowStage(QWidget):
     def ov_cover_for_paint(self):
         return self._stage_cover
 
-    def update_track(self, song, cover):
+    def update_track(self, song, cover, reset_progress: bool = True):
         song = song or {}
         self._song = dict(song)
         self.title.setText(song.get("title") or self._tr("等待播放"))
@@ -2805,10 +2812,13 @@ class NowStage(QWidget):
         self.hero_cover.set_cover(cover)
         self.backdrop.set_cover(cover)
         self._stage_cover = cover
-        self.update()
-        self.slider.setValue(0)
         self._duration = float(song.get("duration") or 0.0)
-        self.time.setText("0:00")
+        # 只有「换歌」才把进度归零；异步歌词/封面到达只是补内容，
+        # 不能把正在走的进度条打回 0（否则看着像「进度不对 / 不同步」）。
+        if reset_progress:
+            self.slider.setValue(0)
+            self.time.setText("0:00")
+        self.update()
         self.canvas.set_playback(self.canvas.pos, self.canvas.cur_idx,
                                  self.canvas.playing, cover=cover, song=song)
 
@@ -2910,7 +2920,7 @@ class MiniSparkline(QWidget):
             path.closeSubpath()
             g = QLinearGradient(0, top, 0, h - bottom)
             fill_top = QColor(self._line)
-            fill_top.setAlpha(72)
+            fill_top.setAlpha(48)
             fill_bottom = QColor(self._line)
             fill_bottom.setAlpha(0)
             g.setColorAt(0.0, fill_top)
@@ -2920,7 +2930,7 @@ class MiniSparkline(QWidget):
             line.moveTo(pts[0][0], pts[0][1])
             for x, y in pts[1:]:
                 line.lineTo(x, y)
-            p.setPen(QPen(self._line, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setPen(QPen(self._line, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.setBrush(Qt.NoBrush)
             p.drawPath(line)
             for x, y in pts:
@@ -4840,11 +4850,18 @@ class MainPlayerWindow(QWidget):
         song = self._playlist_track or self.ov.song or {}
         title = song.get("title") or ""
         artist = song.get("artist") or ""
-        key = (title, artist, id(self.ov.lines), len(self.ov.lines))
+        song_key = (title, artist)
+        # 歌词 / 封面也算进 key：异步到达时能立刻刷新到主窗口，
+        # 不需要用户手动去点「重新获取」。
+        key = (song_key, id(self.ov.cover_pix),
+               id(self.ov.lines), len(self.ov.lines))
         if not force and key == self._last_track:
             return
+        # 只有真正换歌才重置进度；只是歌词/封面补到达时，进度条保持不动。
+        changed_song = force or song_key != getattr(self, "_last_song_key", None)
+        self._last_song_key = song_key
         self._last_track = key
-        self.now.update_track(song, self.ov.cover_pix)
+        self.now.update_track(song, self.ov.cover_pix, reset_progress=changed_song)
         self.now.set_accent(self.ov.accent1)
         trans = {}
         try:

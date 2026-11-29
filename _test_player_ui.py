@@ -977,8 +977,8 @@ check("进度条与播放条相交",
 check("进度值已更新", player.now.slider.value() == 300,
       player.now.slider.value())
 check("播放条滑轨左右对称",
-      player.now.slider.x() == 20
-      and player.now.bar.width() - player.now.slider.geometry().right() - 1 == 20,
+      player.now.slider.x() == 24
+      and player.now.bar.width() - player.now.slider.geometry().right() - 1 == 24,
       (player.now.slider.x(), player.now.slider.geometry().right(),
        player.now.bar.width()))
 check("QSizeGrip 透明且收在圆角内",
@@ -998,8 +998,9 @@ check("榜首时长使用强调色",
       (player.report.artist_meta.objectName(),
        "QLabel#artistMeta" in player.shell.styleSheet()))
 check("报告空态给出明确的 20 秒规则",
-      player.report.empty.isVisible()
-      and "20" in player.report.empty.text(), player.report.empty.text())
+      player.report.empty_card.isVisible()
+      and "20" in player.report.empty_hint.text(),
+      player.report.empty_hint.text())
 check("报告空态隐藏零值图表",
       not player.report.spark.isVisible()
       and not player.report.artist_card.isVisible()
