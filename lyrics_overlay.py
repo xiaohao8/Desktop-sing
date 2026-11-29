@@ -1803,7 +1803,7 @@ class LyricOverlay(QWidget):
                 theme_id,
                 appearance,
                 self,
-                reduce_motion=True if self.cfg.get("reduce_motion") else None,
+                reduce_motion=False,
             )
             manager.changed.connect(self._on_theme_changed)
             self.theme_manager = manager

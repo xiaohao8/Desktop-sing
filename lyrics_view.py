@@ -2217,22 +2217,10 @@ class AppearanceSection(QFrame):
 
         root.addStretch(1)
 
-        self.motion_label = QLabel()
-        self.motion_label.setObjectName("rowlabel")
-        self.motion_label.setMinimumHeight(26)
-        import lyrics_overlay as lo
-        self.motion_switch = lo.Switch(False, w=45, h=25)
-        self.motion_switch.toggled.connect(self._toggle_motion)
-        root.addWidget(self.motion_label)
-        root.addWidget(self.motion_switch)
-
         # 说明文案保留供 retranslate / 无障碍使用，不再占用设置页高度。
         self.hint = QLabel()
         self.hint.setObjectName("appearanceHint")
         self.hint.hide()
-        self.motion_hint = QLabel()
-        self.motion_hint.setObjectName("appearanceHint")
-        self.motion_hint.hide()
         self.retranslate()
 
     def _manager(self):
@@ -2251,17 +2239,6 @@ class AppearanceSection(QFrame):
         if manager is not None:
             manager.set_theme(theme_id)
         self.ov.cfg["theme_id"] = theme_id
-        self._save()
-        self.refresh()
-
-    def _toggle_motion(self, checked):
-        manager = self._manager()
-        if manager is not None:
-            manager.set_reduce_motion(True if checked else None)
-        if checked:
-            self.ov.cfg["reduce_motion"] = True
-        else:
-            self.ov.cfg.pop("reduce_motion", None)
         self._save()
         self.refresh()
 
@@ -2287,15 +2264,7 @@ class AppearanceSection(QFrame):
         for tid, button in self.swatch_buttons.items():
             button.setChecked(tid == theme_id)
             button.set_appearance(effective)
-        reduce_motion = manager.reduce_motion() if manager is not None else \
-            bool(self.ov.cfg.get("reduce_motion"))
-        self.motion_switch.blockSignals(True)
-        self.motion_switch.setChecked(reduce_motion)
-        self.motion_switch.blockSignals(False)
         theme = manager.current() if manager is not None else None
-        if theme is not None:
-            self.motion_switch.set_accent(_tc(theme.accent_fill))
-            self.motion_switch.set_theme(theme)
         for button in self.seg_buttons.values():
             if theme is not None:
                 button.set_theme(theme)
@@ -2316,11 +2285,6 @@ class AppearanceSection(QFrame):
             self.seg_buttons[key].setText(tr(label))
         for button in self.swatch_buttons.values():
             button.retranslate()
-        self.motion_label.setText(tr("减少动态效果"))
-        self.motion_hint.setText(tr("关闭页面淡入和过渡动画"))
-        self.motion_label.setAccessibleName(tr("减少动态效果"))
-        self.motion_switch.setToolTip(tr("关闭页面淡入和过渡动画"))
-        self.motion_switch.setAccessibleName(tr("减少动态效果"))
 
 
 class _ThemePreview(QWidget):
@@ -3581,7 +3545,7 @@ class MainPlayerWindow(QWidget):
         manager = getattr(self.ov, "theme_manager", None)
         if manager is not None and not isValid(manager):
             manager = None
-        reduce_motion = True if self.ov.cfg.get("reduce_motion") else None
+        reduce_motion = False
         if manager is None:
             theme_id = str(self.ov.cfg.get("theme_id") or "ink")
             appearance = str(self.ov.cfg.get("appearance") or "system")
@@ -3689,16 +3653,14 @@ class MainPlayerWindow(QWidget):
     def _sync_glass_motion(self, theme):
         """Glass buttons animate unless the user asked for reduced motion."""
         manager = getattr(self.ov, "theme_manager", None)
-        if manager is not None:
-            reduce = manager.reduce_motion()
-        else:
-            reduce = bool(self.ov.cfg.get("reduce_motion"))
-        duration = 0 if reduce else int(getattr(theme, "m_fast", 140))
+        # 「减少动态效果」开关已移除：动效始终开启，不再跟随系统/配置关闭。
+        reduce = False
+        duration = int(getattr(theme, "m_fast", 140))
         for button in self.findChildren(ui_glass.GlassButton):
             button.set_motion(duration)
-        # 歌词滚动同样是动画：「减少动态效果」开启时直接落位，不做惯性与回弹
+        # 歌词滚动同样始终保留动效。
         try:
-            self.now.canvas.set_reduce_motion(reduce)
+            self.now.canvas.set_reduce_motion(False)
         except (AttributeError, RuntimeError):
             pass
 

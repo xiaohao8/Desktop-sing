@@ -159,9 +159,8 @@ for _lang, _title in (("zh-CN", "应用主题"), ("zh-TW", "應用主題"),
     ck("设置页提示跟随语言 (%s)" % _lang,
        bool(_hint) and (_hint == "选择应用配色；跟随系统会随 Windows 深浅色切换")
        == (_lang == "zh-CN"), _hint)
-    _motion = _page.appearance.motion_label.text().strip()
-    ck("减少动态效果标签跟随语言 (%s)" % _lang,
-       bool(_motion) and (_motion == "减少动态效果") == (_lang == "zh-CN"), _motion)
+    ck("减少动态效果开关已移除 (%s)" % _lang,
+       not hasattr(_page.appearance, "motion_switch"))
     _names = [btn.name.text().strip() for btn in _page.appearance.swatch_buttons.values()]
     ck("主题卡名称非空 (%s)" % _lang, all(bool(_n) for _n in _names), _names)
     if _lang == "en":
