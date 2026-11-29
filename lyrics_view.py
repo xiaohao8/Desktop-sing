@@ -910,6 +910,25 @@ class LyricsCanvas(QWidget):
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._anim_tick)
+        # 手动滚动停手后，_anim_timer 在弹簧到位时会先停；单靠它永远等不到
+        # SCROLL_RETURN_DELAY，_follow 会一直保持 False（歌词从此不再跟随）。
+        self._follow_timer = QTimer(self)
+        self._follow_timer.setSingleShot(True)
+        self._follow_timer.timeout.connect(self._resume_follow)
+
+    def _schedule_follow_resume(self):
+        self._follow_timer.start(int(self.SCROLL_RETURN_DELAY * 1000) + 40)
+
+    def _resume_follow(self):
+        if self._follow or not self._last_input_t:
+            return
+        if time.monotonic() - self._last_input_t < self.SCROLL_RETURN_DELAY - 0.05:
+            self._schedule_follow_resume()
+            return
+        self._follow = True
+        self._focus_vel = 0.0
+        self._focus_target = float(max(0, self.cur_idx))
+        self._ensure_anim()
 
     # ---------------- 滚动模型 ----------------
 
@@ -1211,6 +1230,7 @@ class LyricsCanvas(QWidget):
         self._focus_target = self._clamp_focus(self._focus_target - step_lines)
         self._follow = False
         self._last_input_t = now
+        self._schedule_follow_resume()
         # 触控板惯性：用连续两次事件的位移/间隔估速度
         if pixels and self._last_step_t:
             dt = now - self._last_step_t
