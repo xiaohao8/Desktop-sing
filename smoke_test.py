@@ -347,11 +347,12 @@ def fontlib():
     st = L.font_library_state()
     assert set(st) == {e["id"] for e in L.FONT_LIBRARY}, st
     assert all(isinstance(v, bool) for v in st.values())
-    assert L._pick_family(["MiSans Medium", "MiSans Regular"]) == "MiSans Medium"
+    assert L._pick_family(["Noto Sans SC"]) == "Noto Sans SC"
     assert L._pick_family([]) == ""
-    assert L._font_family_match("MiSans Semibold", "misans")
+    assert not L._font_family_match("MiSans Semibold", "misans")
     assert L._font_family_match("LXGW WenKai", "wenkai")
     assert not L._font_family_match("Microsoft YaHei UI", "misans")
+    assert "misans" not in {e["id"] for e in L.FONT_LIBRARY}
     # 每个条目都要有可用的下载地址与文件名（离线也不报错，只是不下载）
     # files 现在是 [(文件名, [url, 镜像1, 镜像2...])]，兼容单 str 旧式
     for e in L.FONT_LIBRARY:

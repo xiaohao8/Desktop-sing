@@ -663,12 +663,16 @@ class SettingsPanel(QWidget):
         self.font_combo.clear()
         self.font_combo.addItem(_tr("默认（Noto Sans SC）"), "")
         for fam in _fonts.LOADED_FAMILIES:                       # 字体库（已下载 / 自带）
+            # MiSans 只允许调用系统已装版本，绝不能出现在字体库/下载项里。
+            if "misans" in fam.lower():
+                continue
             self.font_combo.addItem(_tr("%s   · 字体库") % fam, fam)
         sys_fams = set(QFontDatabase.families())
         for fam in CURATED_FONTS:                         # 系统已装精选
             if fam in sys_fams and self.font_combo.findData(fam) < 0:
                 self.font_combo.addItem(fam, fam)
-        if ov.font_family and self.font_combo.findData(ov.font_family) < 0:
+        if (ov.font_family and "misans" not in ov.font_family.lower()
+                and self.font_combo.findData(ov.font_family) < 0):
             self.font_combo.addItem(ov.font_family, ov.font_family)   # 保留历史选择
         j = self.font_combo.findData(ov.font_family or "")
         if j >= 0:

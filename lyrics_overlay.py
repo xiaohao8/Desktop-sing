@@ -898,6 +898,8 @@ class LyricOverlay(QWidget):
         self.display_mode = self.cfg.get("display_mode", "desktop")  # desktop / topmost
         self.font_scale = float(self.cfg.get("font_scale", 1.0))     # 0.5 ~ 2.0
         self.font_family = str(self.cfg.get("font_family", "") or "")  # 空 = 默认 Noto Sans SC
+        if "misans" in self.font_family.lower():
+            self.font_family = ""
         self.opacity = min(1.0, max(0.3, float(self.cfg.get("opacity", 1.0))))
         self.offset = min(OFFSET_LIMIT, max(-OFFSET_LIMIT,
                                           float(self.cfg.get("offset", 0.0))))  # 秒，正=歌词提前

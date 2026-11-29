@@ -48,12 +48,6 @@ FONT_LIBRARY = [
                 ["https://cdn.jsdelivr.net/gh/muzihuaner/txfont@main/DingTalk%20JinBuTi.ttf",
                  "https://ghfast.top/https://github.com/muzihuaner/txfont/raw/main/DingTalk%20JinBuTi.ttf",
                  "https://ghproxy.net/https://github.com/muzihuaner/txfont/raw/main/DingTalk%20JinBuTi.ttf"])]},
-    {"id": "misans", "name": "MiSans", "mb": 7.9,
-     "note": "仅调用系统已有字体，不打包进安装包",
-     "files": [("MiSans-Static.ttf",
-                ["https://cdn.jsdelivr.net/gh/adivenxnataly/MiSans@main/MiSans/MiSans-Static.ttf",
-                 "https://ghfast.top/https://github.com/adivenxnataly/MiSans/raw/main/MiSans/MiSans-Static.ttf",
-                 "https://ghproxy.net/https://github.com/adivenxnataly/MiSans/raw/main/MiSans/MiSans-Static.ttf"])]},
     {"id": "alibaba", "name": "阿里巴巴普惠体 3.0", "mb": 17.0,
      "note": "阿里官方免费商用，中英文兼顾，字重齐全",
      "files": [("AlibabaPuHuiTi-3-55-Regular.ttf",
@@ -176,7 +170,6 @@ def _font_payload_sha256(path, preferred_name=""):
 # 已加载族名 → 字体库条目的匹配关键词（字体厂商命名差异大，用关键词兜住）
 FONT_MATCH = {
     "dingtalk": ("dingtalk", "钉钉"),
-    "misans": ("misans", "mi sans"),
     "alibaba": ("alibaba", "puhuiti", "普惠"),
     "noto": ("noto", "source han", "思源"),
     "wenkai": ("lxgw", "wenkai", "文楷"),
