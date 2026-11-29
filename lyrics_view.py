@@ -2201,10 +2201,14 @@ class AppearanceSection(QFrame):
         self.lang_label.setObjectName("rowlabel")
         root.addWidget(self.lang_label)
         self.lang_combo = QComboBox()
-        self.lang_combo.setMinimumWidth(108)
+        # 顶部是紧凑工具条，用短标签；完整语言名仍保留在独立设置面板的下拉里。
+        _top_lang = {"auto": "自动", "zh-CN": "简体", "zh-TW": "繁体",
+                     "en": "English", "ja": "日本語"}
+        self.lang_combo.setMinimumWidth(78)
+        self.lang_combo.setMaximumWidth(104)
         self.lang_combo.setFixedHeight(30)
         for _code in UI_LANGS:
-            self.lang_combo.addItem(UI_LANG_LABELS[_code], _code)
+            self.lang_combo.addItem(_top_lang.get(_code, UI_LANG_LABELS[_code]), _code)
         _ci = self.lang_combo.findData(self.ov.cfg.get("ui_lang", "auto"))
         self.lang_combo.setCurrentIndex(_ci if _ci >= 0 else 0)
         self.lang_combo.currentIndexChanged.connect(
