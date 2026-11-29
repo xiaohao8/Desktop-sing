@@ -961,8 +961,14 @@ class LyricsCanvas(QWidget):
         if h is None:
             h = self._content_h()
         desired = h * self._anchor_ratio()
-        lower = h - (n - 1 - focus) * self._line_h   # 最后一行贴视口底
-        upper = focus * self._line_h                 # 第一行贴视口顶
+        # 行框（当前行含 30px 上伸部）必须完整落在视口里：
+        # 末行留出当前行下伸空间，首行留出当前行上伸的 30px，避免首末句被裁。
+        lower = h - (n - 1 - focus) * self._line_h
+        upper = focus * self._line_h
+        if focus >= n - 1:
+            lower -= 34.0
+        if focus <= 0:
+            upper += 30.0
         if lower > upper:
             return desired        # 歌词比视口还短：居中即可
         return max(lower, min(upper, desired))
