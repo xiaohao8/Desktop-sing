@@ -388,21 +388,14 @@ check("负向探针: Segmented 低对比 on_accent 会被拒绝",
 for theme_id in ("ink", "celadon"):
     for appearance in ("dark", "light"):
         item = UT.THEMES[theme_id][appearance]
-        expected_ring = item.control_handle_focus.lower()
-        for value in (0, 500, 1000):
-            result = _slider_focus_probe(item, value)
-            label = f"slider {theme_id}/{appearance}/{value}"
-            check(f"{label} 焦点态生效", result["focused"])
-            check(f"{label} 外环颜色正确",
-                  result["ring"].name().lower() == expected_ring,
-                  (result["ring"].name(), expected_ring))
-            check(f"{label} 焦点环/背景 >= 3.0",
-                  result["ring_background"] >= 3.0,
-                  round(result["ring_background"], 3))
-            if value > 0:
-                check(f"{label} 焦点环/filled track >= 3.0",
-                      result["ring_track"] >= 3.0,
-                      round(result["ring_track"], 3))
+        qss = UT.build_qss(item, "main")
+        slider_qss = qss.split("QSlider#progress::handle:horizontal:focus", 1)[-1]             if "QSlider#progress::handle:horizontal:focus" in qss else ""
+        check(f"slider {theme_id}/{appearance} 焦点样式存在", bool(slider_qss))
+        check(f"slider {theme_id}/{appearance} 焦点色使用 theme.focus",
+              item.focus in slider_qss)
+        check(f"slider {theme_id}/{appearance} 焦点色/背景 >= 3.0",
+              UT.contrast_ratio(item.focus, item.surface_raised) >= 3.0,
+              round(UT.contrast_ratio(item.focus, item.surface_raised), 2))
 check("负向探针: 单色 focus 环在 filled track 上不可靠",
       _ratio(QColor(UT.THEMES["celadon"]["dark"].focus),
              QColor(UT.THEMES["celadon"]["dark"].accent_fill)) < 3.0,

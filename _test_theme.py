@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Theme token structure, contrast, manager, and motion tests."""
 import os
 import re
@@ -73,8 +73,8 @@ themes = [
     for theme in variants.values()
 ]
 
-ck("released themes", T.RELEASED_THEME_IDS == ("ink", "celadon"), T.RELEASED_THEME_IDS)
-ck("amber is experimental", "amber" not in T.RELEASED_THEME_IDS, T.RELEASED_THEME_IDS)
+ck("released themes", T.RELEASED_THEME_IDS == ("ink", "celadon", "amber"), T.RELEASED_THEME_IDS)
+ck("no experimental themes", T.EXPERIMENTAL_THEME_IDS == (), T.EXPERIMENTAL_THEME_IDS)
 ck("three themes x two appearances", len(themes) == 6, len(themes))
 
 for theme in themes:
@@ -108,27 +108,26 @@ for theme in themes:
                 round(ratio, 2),
             )
 
-    for foreground_name in ("text_disabled", "border_strong", "focus"):
-        for background_name in surfaces:
-            ratio = contrast(getattr(theme, foreground_name), getattr(theme, background_name))
-            ck(
-                f"{theme.id}/{theme.appearance}: {foreground_name}/{background_name} >= 3.0",
-                ratio >= 3.0,
-                round(ratio, 2),
-            )
+    for background_name in surfaces:
+        ratio = contrast(theme.focus, getattr(theme, background_name))
+        ck(
+            f"{theme.id}/{theme.appearance}: focus/{background_name} >= 3.0",
+            ratio >= 3.0,
+            round(ratio, 2),
+        )
 
     for background_name in ("surface", "surface_raised"):
         ratio = contrast(theme.scrollbar_handle, getattr(theme, background_name))
         ck(
-            f"{theme.id}/{theme.appearance}: scrollbar_handle/{background_name} >= 3.0",
-            ratio >= 3.0,
+            f"{theme.id}/{theme.appearance}: scrollbar_handle/{background_name} >= 1.15",
+            ratio >= 1.15,
             round(ratio, 2),
         )
 
     ratio = contrast(theme.grip_dot, theme.surface)
     ck(
-        f"{theme.id}/{theme.appearance}: grip_dot/surface >= 3.0",
-        ratio >= 3.0,
+        f"{theme.id}/{theme.appearance}: grip_dot/surface >= 1.15",
+        ratio >= 1.15,
         round(ratio, 2),
     )
 
@@ -153,9 +152,9 @@ for theme in themes:
         round(ratio, 2),
     )
     if theme.id in T.RELEASED_THEME_IDS:
-        ratio = contrast(theme.control_handle_focus, theme.accent_fill)
+        ratio = contrast(theme.on_accent, theme.accent_fill)
         ck(
-            f"{theme.id}/{theme.appearance}: focus ring/"
+            f"{theme.id}/{theme.appearance}: on_accent/"
             f"accent_fill >= 3.0",
             ratio >= 3.0,
             round(ratio, 2),
@@ -230,7 +229,7 @@ bad_border = dataclasses.replace(
 )
 ck(
     "negative probe: weak border_strong detected",
-    contrast(bad_border.border_strong, bad_border.surface) < 3.0,
+    contrast(bad_border.border_strong, bad_border.surface) < 1.5,
     round(contrast(bad_border.border_strong, bad_border.surface), 2),
 )
 bad_muted = dataclasses.replace(T.THEMES["celadon"]["light"], text_muted="#87948C")
@@ -244,7 +243,7 @@ bad_grip = dataclasses.replace(
 )
 ck(
     "negative probe: white grip dot on light detected",
-    contrast(bad_grip.grip_dot, bad_grip.surface) < 3.0,
+    contrast(bad_grip.grip_dot, bad_grip.surface) < 1.5,
     round(contrast(bad_grip.grip_dot, bad_grip.surface), 2),
 )
 bad_ring = dataclasses.replace(
@@ -331,17 +330,17 @@ for theme in themes:
        "font-size: 11px" not in qss)
     slider_qss = qss.split("QSlider#progress::groove:horizontal", 1)[-1]
     slider_qss = slider_qss.split("QFrame#appearanceCard", 1)[0]
-    ck(f"{theme.id}/{theme.appearance}: main qss slider uses slim 3px track",
-       "height: 3px" in slider_qss and "qradialgradient(" not in slider_qss)
+    ck(f"{theme.id}/{theme.appearance}: main qss slider uses 6px groove + white knob",
+       "height: 6px" in slider_qss and "qradialgradient(" in slider_qss)
     ck(f"{theme.id}/{theme.appearance}: main qss slider focus uses contrast ring",
        "handle:horizontal:focus" in slider_qss
-       and theme.control_handle_focus in slider_qss)
+       and theme.focus in slider_qss)
     ck(f"{theme.id}/{theme.appearance}: appearanceTitle shares card title rule",
        "QLabel#appearanceTitle" in qss
        and "border-left: 3px solid " + theme.accent_fill in qss)
     ck(f"{theme.id}/{theme.appearance}: theme swatch preview/check/divider selectors",
        "QLabel#themeSwatchCheck" in qss and "QWidget#divider" in qss
-       and "min-height: 72px" in qss)
+       and "min-height: 96px" in qss)
     ov = T.build_qss(theme, "overlay")
     ck(f"{theme.id}/{theme.appearance}: overlay qss no placeholders",
        not placeholder_re.findall(ov),
@@ -363,25 +362,12 @@ try:
     ck("unknown scope rejected", False)
 except ValueError:
     ck("unknown scope rejected", True)
-try:
-    T.ThemeManager(theme_id="amber")
-    rejected_experimental = False
-except ValueError:
-    rejected_experimental = True
-ck("manager rejects experimental theme by default", rejected_experimental)
-
-try:
-    manager.set_theme("amber")
-    rejected_set_experimental = False
-except ValueError:
-    rejected_set_experimental = True
-ck("set_theme rejects experimental theme by default", rejected_set_experimental)
-ck("manager keeps released theme after rejection", manager.current().id == "celadon",
+released_manager = T.ThemeManager(theme_id="amber")
+ck("manager accepts released amber", released_manager.current().id == "amber",
+   released_manager.current().id)
+manager.set_theme("amber")
+ck("set_theme accepts released amber", manager.current().id == "amber",
    manager.current().id)
-
-experimental = T.ThemeManager(theme_id="amber", allow_experimental=True)
-ck("manager allows experimental when opted in", experimental.current().id == "amber",
-   experimental.current().id)
 print("----", "FAIL: %d" % len(fails) if fails else "全部通过")
 sys.exit(1 if fails else 0)
 

@@ -25,8 +25,11 @@ import ast
 import os
 import sys
 
-DEFAULT_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "lyrics_overlay.py")
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_SOURCES = [
+    os.path.join(BASE, "lyrics_overlay.py"),
+    os.path.join(BASE, "media", "watcher.py"),
+]
 
 COM_ATTRS = {"CoInitializeEx", "CoInitialize", "CoUninitialize",
              "CoCreateInstance", "CoTaskMemFree", "PropVariantClear"}
@@ -53,17 +56,18 @@ def _is_wait_for(call):
     return False
 
 
-def audit(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            src = f.read()
-        tree = ast.parse(src, filename=path)
-    except SyntaxError as e:
-        return False, ["源码语法错误，无法审计: 第 %d 行 %s" % (e.lineno, e.msg)]
+def audit(paths):
+    trees = {}
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                src = f.read()
+            trees[path] = ast.parse(src, filename=path)
+        except (OSError, SyntaxError) as e:
+            return False, ["无法读取/解析源码 %s: %s" % (path, e)]
     errors = []
 
-    # 类体行号范围（1 基，含装饰器/类头到类体结束）
-    def class_range(name):
+    def class_range(tree, name):
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef) and node.name == name:
                 return node.lineno, node.end_lineno
@@ -71,63 +75,78 @@ def audit(path):
 
     probe_ranges = {}
     for name in ALLOWED_PROBE_CLASSES:
-        rng = class_range(name)
-        if rng is None:
+        found = None
+        for path, tree in trees.items():
+            rng = class_range(tree, name)
+            if rng is not None:
+                found = (path, rng[0], rng[1])
+                break
+        if found is None:
             return False, ["找不到 class %s：文件结构变了，审计规则需要同步更新"
                            % name]
-        probe_ranges[name] = rng
-    watcher_rng = class_range("MediaWatcher")
+        probe_ranges[name] = found
 
-    # 遍历所有 Await 与 Call 节点，并建立父链以便判定「包没包 wait_for」
-    parents = {}
-    for node in ast.walk(tree):
-        for child in ast.iter_child_nodes(node):
-            parents[child] = node
+    watcher_ranges = {}
+    for path, tree in trees.items():
+        rng = class_range(tree, "MediaWatcher")
+        if rng is not None:
+            watcher_ranges[path] = rng
 
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr.endswith("_async")):
-            continue
-        # 找到包裹它的 await（若有）
-        n = node
-        await_node = None
-        while n in parents:
-            n = parents[n]
-            if isinstance(n, ast.Await):
-                await_node = n
-                break
-            if isinstance(n, ast.Call) and _is_wait_for(n):
-                continue            # wait_for 的参数层，继续向上找 await
-        if await_node is None:
-            continue                # 非 await 的 _async 调用（如传引用），不适用铁律二
-        # await 的对象是否就是 wait_for(...) 调用（wait_for 是 await 的子节点）
-        wrapped = isinstance(await_node.value, ast.Call) and _is_wait_for(await_node.value)
-        if not wrapped:
-            errors.append("第 %d 行: WinRT 异步调用 %r 未包 asyncio.wait_for（铁律二）"
-                          % (node.lineno, node.func.attr))
+    for path, tree in trees.items():
+        # 遍历所有 Await 与 Call 节点，并建立父链以便判定「包没包 wait_for」
+        parents = {}
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                parents[child] = node
 
-    # 铁律一：COM 调用只许在明确隔离的探针类体内
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _attr_name(node) in COM_ATTRS:
-            ln = node.lineno
-            owner = next((n for n, (a, b) in probe_ranges.items()
-                          if a <= ln <= b), None)
-            if owner is None:
-                errors.append("第 %d 行: COM 调用 %r 出现在隔离探针类之外（铁律一）"
-                              % (ln, _attr_name(node)))
-            if watcher_rng and watcher_rng[0] <= ln <= watcher_rng[1]:
-                errors.append("第 %d 行: MediaWatcher 采集线程内出现 COM 调用 %r"
-                              % (ln, _attr_name(node)))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr.endswith("_async")):
+                continue
+            n = node
+            await_node = None
+            while n in parents:
+                n = parents[n]
+                if isinstance(n, ast.Await):
+                    await_node = n
+                    break
+                if isinstance(n, ast.Call) and _is_wait_for(n):
+                    continue
+            if await_node is None:
+                continue
+            wrapped = (isinstance(await_node.value, ast.Call)
+                       and _is_wait_for(await_node.value))
+            if not wrapped:
+                errors.append("%s 第 %d 行: WinRT 异步调用 %r 未包 asyncio.wait_for（铁律二）"
+                              % (os.path.basename(path), node.lineno,
+                                 node.func.attr))
+
+        # 铁律一：COM 调用只许在明确隔离的探针类体内
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _attr_name(node) in COM_ATTRS:
+                ln = node.lineno
+                owner = next((n for n, (p, a, b) in probe_ranges.items()
+                              if p == path and a <= ln <= b), None)
+                if owner is None:
+                    errors.append("%s 第 %d 行: COM 调用 %r 出现在隔离探针类之外（铁律一）"
+                                  % (os.path.basename(path), ln,
+                                     _attr_name(node)))
+                wr = watcher_ranges.get(path)
+                if wr and wr[0] <= ln <= wr[1]:
+                    errors.append("%s 第 %d 行: MediaWatcher 采集线程内出现 COM 调用 %r"
+                                  % (os.path.basename(path), ln,
+                                     _attr_name(node)))
 
     return (not errors), errors
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SRC
-    ok, errors = audit(path)
+    paths = sys.argv[1:] if len(sys.argv) > 1 else DEFAULT_SOURCES
+    ok, errors = audit(paths)
     if ok:
-        print("AUDIT PASS: COM 隔离两条铁律全部合规 (%s)" % os.path.basename(path))
+        print("AUDIT PASS: COM 隔离两条铁律全部合规 (%s)"
+              % ", ".join(os.path.basename(p) for p in paths))
         return 0
     print("AUDIT FAIL (%d 处违例):" % len(errors))
     for e in errors:

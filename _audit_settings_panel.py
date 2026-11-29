@@ -110,20 +110,21 @@ panel.close()
 print("== 歌词同步控件 ==")
 from PySide6.QtTest import QTest
 ov.set_offset.reset_mock()
-chk("滑条范围覆盖 ±30s（-60..60，0.5s/格）",
-    (panel.off_slider.minimum(), panel.off_slider.maximum()), (-60, 60))
+chk("滑条范围覆盖 ±30s（-300..300，0.1s/格）",
+    (panel.off_slider.minimum(), panel.off_slider.maximum()), (-300, 300))
 panel.off_slider.setValue(0)
 from PySide6.QtWidgets import QPushButton
+btn_early = btn_late = None
 for b in panel.findChildren(QPushButton):
-    if b.text() == "提前 0.5s":
+    if b.text() == "提前 0.1s":
         btn_early = b
-    if b.text() == "延后 0.5s":
+    if b.text() == "延后 0.1s":
         btn_late = b
 chk("找到「提前/延后」按钮", bool(btn_early) and bool(btn_late), True)
 if btn_early:
     btn_early.click()
     app.processEvents()
-    chk("单击提前 → +0.5s", panel.off_slider.value(), 1)
+    chk("单击提前 → +0.1s", panel.off_slider.value(), 1)
     # 按住：pressed 后连发多次（不依赖真实鼠标，直接驱动定时器）
     panel.off_slider.setValue(0)
     btn_early.pressed.emit()
@@ -132,8 +133,8 @@ if btn_early:
     btn_early.released.emit()
     held = panel.off_slider.value()
     chk("按住提前 0.46s 连加多格（>1 格）held=%d" % held, held > 1, True)
-    panel.off_slider.setValue(60)
-    chk("到顶不越界", panel.off_slider.value(), 60)
+    panel.off_slider.setValue(300)
+    chk("到顶不越界", panel.off_slider.value(), 300)
     panel.off_slider.setValue(0)
 
 print()

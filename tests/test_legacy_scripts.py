@@ -17,10 +17,15 @@ FAST_SCRIPTS = [
     "_test_is_info_line.py",
     "_test_wheel_guard.py",
     "_test_i18n.py",
+    "_test_theme.py",
+    "_test_app_framework.py",
+    "_audit_redos.py",
+    "_audit_settings_panel.py",
 ]
 SLOW_SCRIPTS = [
     "_test_player_ui.py",
     "smoke_test.py",
+    "_test_audio_bridge.py",
 ]
 
 
