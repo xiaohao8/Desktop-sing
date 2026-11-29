@@ -1262,7 +1262,7 @@ app.processEvents()
 check("进入沉浸模式", player._immersive and not player.sidebar.isVisible(),
       player._immersive)
 check("沉浸入口只在舞台区一处",
-      set(player.titlebar.quick_buttons) == {"mini"}
+      set(player.titlebar.quick_buttons) == {"mini", "saver"}
       and player.now.immersive_btn.text() == "退出沉浸",
       (sorted(player.titlebar.quick_buttons),
        player.now.immersive_btn.text()))

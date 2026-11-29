@@ -725,25 +725,25 @@ QSlider#progress::handle:horizontal:focus { width: 20px; height: 20px; margin: -
 QFrame#appearanceCard { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                                     stop:0 $surface_raised, stop:1 $surface);
                         border: none;
-                        border-radius: 24px; }
-QLabel#appearanceTitle { color: $text; font-size: 15px; font-weight: 700; }
+                        border-radius: 18px; }
+QLabel#appearanceTitle { color: $text; font-size: 13px; font-weight: 700; }
 QLabel#rowlabel { color: $text; font-size: 14px; font-weight: 500; }
 QFrame#sectionBar { background: $accent_fill; border-radius: 1.5px; }
 QLabel#appearanceHint { color: $text_muted; font-size: 12px; }
 QWidget#divider { background: $divider; max-height: 1px; }
 QFrame#segTrack { background: rgba(120,120,128,.22); border: none;
-                  border-radius: 19px; }
+                  border-radius: 15px; }
 QPushButton#appearanceSeg { background: transparent; color: $text_muted;
-                            border: none; border-radius: 16px;
-                            padding: 6px 14px; font-size: 13px; font-weight: 600; }
+                            border: none; border-radius: 12px;
+                            padding: 4px 10px; font-size: 12px; font-weight: 600; }
 QPushButton#appearanceSeg:hover { color: $text; }
 QPushButton#appearanceSeg:checked { color: $text; }
 QPushButton#appearanceSeg:focus { border: 2px solid $focus; }
 QPushButton#themeSwatch { background: $surface; border: 1px solid $border;
-                          border-radius: 20px; text-align: left;
-                          min-height: 96px; padding: 12px 14px; }
-QLabel#themeSwatchName { color: $text; font-size: 13px; font-weight: 650; }
-QLabel#themeSwatchCheck { color: $text; font-size: 13px; font-weight: 700; }
+                          border-radius: 15px; text-align: left;
+                          min-height: 30px; padding: 4px 10px; }
+QLabel#themeSwatchName { color: $text; font-size: 12px; font-weight: 650; }
+QLabel#themeSwatchCheck { color: $text; font-size: 12px; font-weight: 700; }
 QPushButton#themeSwatch:hover { border-color: $border_strong; }
 QPushButton#themeSwatch:checked { border: 2px solid $border_strong;
                                   background: $surface_raised; }

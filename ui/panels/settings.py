@@ -95,6 +95,10 @@ class SettingsPanel(QWidget):
         self._rt.timeout.connect(self._refresh_play_state)
         self._rt.start(500)
 
+    def insert_top_widget(self, widget):
+        """在滚动内容顶部插入一个外部组件（嵌入设置页的「应用主题」小条）。"""
+        self._content_layout.insertWidget(0, widget)
+
     def _fade_duration(self) -> int:
         manager = getattr(self.ov, "theme_manager", None)
         if manager is not None:
@@ -294,6 +298,7 @@ class SettingsPanel(QWidget):
         content = QWidget()
         content.setObjectName("content")
         cv = QVBoxLayout(content)
+        self._content_layout = cv
         if self.embedded:
             # 右边留出滚动条的槽位：否则 2px 手柄会压在卡片右边缘上
             cv.setContentsMargins(0, 0, 10, 0)

@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 import ui_glass
 import ui_theme
+from ui.chrome import make_media_icon
 
 
 INK = ui_theme.VIEW_INK
@@ -452,6 +453,7 @@ class TitleBar(QWidget):
     report_requested = Signal()
     settings_requested = Signal()
     mini_requested = Signal()
+    saver_requested = Signal()
 
     def __init__(self, tr, parent=None):
         super().__init__(parent)
@@ -485,6 +487,15 @@ class TitleBar(QWidget):
         lay.addStretch(1)
 
         self.quick_buttons = {}
+
+        b = ui_glass.GlassButton(tr("屏保模式"), variant=ui_glass.GLASS)
+        b.setObjectName("quick")
+        b.setCursor(Qt.PointingHandCursor)
+        b.setIcon(make_media_icon("saver", self._quick_color(), 16))
+        b.setIconSize(QSize(16, 16))
+        b.clicked.connect(self.saver_requested.emit)
+        lay.addWidget(b)
+        self.quick_buttons["saver"] = b
 
         b = ui_glass.GlassButton(tr("迷你模式"), variant=ui_glass.GLASS)
         b.setObjectName("quick")
@@ -535,8 +546,12 @@ class TitleBar(QWidget):
 
     def set_theme(self, theme):
         self._theme = theme
-        # 迷你模式按钮和窗口按钮一样必须跟着主题走：它默认是深色调色板
+        # 快速模式按钮和窗口按钮一样必须跟着主题走：默认深色调色板
         # (文字 #F3F0E9)，浅色玻璃底 rgba(255,255,255,.72) 上就是白上白。
+        self.quick_buttons["saver"].set_theme(theme)
+        self.quick_buttons["saver"].setIcon(
+            make_media_icon("saver", self._quick_color(), 16))
+        self.quick_buttons["saver"].update()
         self.quick_buttons["mini"].set_theme(theme)
         self.quick_buttons["mini"].setIcon(
             _icon("mini", self._quick_color(), 16))
@@ -548,6 +563,7 @@ class TitleBar(QWidget):
     def retranslate(self):
         self.app_name.setText(self._tr("桌面歌词"))
         self.page_label.setText(self._tr("正在播放"))
+        self.quick_buttons["saver"].setText(self._tr("屏保模式"))
         self.quick_buttons["mini"].setText(self._tr("迷你模式"))
         self._win_button_labels()
 
@@ -1919,14 +1935,14 @@ class SettingsPage(QWidget):
         self._tr = tr
         self.setObjectName("settingsPage")
         import lyrics_overlay as lo
-        self.appearance = AppearanceSection(ov, tr, self)
+        self.appearance = AppearanceSection(ov, tr)
         self.panel = lo.SettingsPanel(ov, flags=Qt.Widget, embedded=True)
         self.panel.setObjectName("settingsSurface")
         self.panel.set_theme(self._current_theme())
+        self.panel.insert_top_widget(self.appearance)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 24)
-        lay.setSpacing(14)
-        lay.addWidget(self.appearance)
+        lay.setContentsMargins(24, 10, 24, 20)
+        lay.setSpacing(0)
         lay.addWidget(self.panel)
         self.appearance.refresh()
 
@@ -1948,10 +1964,12 @@ class SettingsPage(QWidget):
     def rebuild(self):
         import lyrics_overlay as lo
         old_panel = self.panel
+        self.appearance.setParent(None)
         self.layout().removeWidget(old_panel)
         self.panel = lo.SettingsPanel(self.ov, flags=Qt.Widget, embedded=True)
         self.panel.setObjectName("settingsSurface")
         self.panel.set_theme(self._current_theme())
+        self.panel.insert_top_widget(self.appearance)
         self.layout().addWidget(self.panel)
         old_panel.deleteLater()
         self.retranslate()
@@ -1981,32 +1999,19 @@ class AppearanceSection(QFrame):
         self.ov = ov
         self._tr = tr
         self.setObjectName("appearanceCard")
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFixedHeight(52)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(14, 8, 14, 8)
         root.setSpacing(10)
 
-        head = QVBoxLayout()
-        head.setSpacing(2)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.bar = QFrame()
-        self.bar.setObjectName("sectionBar")
-        # iOS 分组标题没有左侧色条，只靠字号/字重分层
-        self.bar.setFixedSize(0, 0)
-        self.bar.hide()
         self.title = QLabel()
         self.title.setObjectName("appearanceTitle")
-        row.addWidget(self.title)
-        row.addStretch(1)
-        head.addLayout(row)
-        self.hint = QLabel()
-        self.hint.setObjectName("appearanceHint")
-        self.hint.setWordWrap(True)
-        head.addWidget(self.hint)
-        root.addLayout(head)
+        root.addWidget(self.title)
 
         seg_track = QFrame()
         seg_track.setObjectName("segTrack")
+        seg_track.setFixedHeight(30)
         seg_box = QHBoxLayout(seg_track)
         seg_box.setContentsMargins(3, 3, 3, 3)
         seg_box.setSpacing(3)
@@ -2016,44 +2021,38 @@ class AppearanceSection(QFrame):
             b.setObjectName("appearanceSeg")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setMinimumHeight(32)
+            b.setMinimumHeight(24)
+            b.setMinimumWidth(56)
             b.clicked.connect(lambda _=False, k=key: self._pick_appearance(k))
             seg_box.addWidget(b, 1)
             self.seg_buttons[key] = b
         root.addWidget(seg_track)
 
-        swatches = QHBoxLayout()
-        swatches.setSpacing(10)
         self.swatch_buttons = {}
         for theme_id in self._THEMES:
             b = _ThemeSwatchButton(theme_id, tr)
             b.clicked.connect(lambda _=False, t=theme_id: self._pick_theme(t))
-            swatches.addWidget(b, 1)
+            root.addWidget(b)
             self.swatch_buttons[theme_id] = b
-        root.addLayout(swatches)
 
-        divider = QWidget()
-        divider.setObjectName("divider")
-        divider.setFixedHeight(1)
-        root.addWidget(divider)
+        root.addStretch(1)
 
-        motion_row = QHBoxLayout()
-        motion_row.setSpacing(10)
         self.motion_label = QLabel()
         self.motion_label.setObjectName("rowlabel")
-        self.motion_label.setMinimumHeight(36)
+        self.motion_label.setMinimumHeight(26)
         import lyrics_overlay as lo
-        self.motion_switch = lo.Switch(False, w=51, h=31)
+        self.motion_switch = lo.Switch(False, w=45, h=25)
         self.motion_switch.toggled.connect(self._toggle_motion)
-        motion_row.addWidget(self.motion_label)
-        motion_row.addStretch(1)
-        motion_row.addWidget(self.motion_switch)
-        root.addLayout(motion_row)
+        root.addWidget(self.motion_label)
+        root.addWidget(self.motion_switch)
 
+        # 说明文案保留供 retranslate / 无障碍使用，不再占用设置页高度。
+        self.hint = QLabel()
+        self.hint.setObjectName("appearanceHint")
+        self.hint.hide()
         self.motion_hint = QLabel()
         self.motion_hint.setObjectName("appearanceHint")
-        self.motion_hint.setWordWrap(True)
-        root.addWidget(self.motion_hint)
+        self.motion_hint.hide()
         self.retranslate()
 
     def _manager(self):
@@ -2223,24 +2222,20 @@ class _ThemeSwatchButton(QPushButton):
         self.setObjectName("themeSwatch")
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(96)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 12)
-        lay.setSpacing(8)
-        top = QHBoxLayout()
-        top.setSpacing(6)
+        self.setFixedHeight(30)
+        self.setMinimumWidth(68)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 2, 10, 2)
+        lay.setSpacing(5)
         self.name = QLabel()
         self.name.setObjectName("themeSwatchName")
         self.check = QLabel("\u2713")
         self.check.setObjectName("themeSwatchCheck")
         self.check.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.check.setVisible(False)
-        top.addWidget(self.name)
-        top.addStretch(1)
-        top.addWidget(self.check)
-        lay.addLayout(top)
-        self.preview = _ThemePreview(self)
-        lay.addWidget(self.preview, 1)
+        lay.addWidget(self.name)
+        lay.addStretch(1)
+        lay.addWidget(self.check)
         self.set_appearance("dark")
         self.retranslate()
 
@@ -2248,9 +2243,8 @@ class _ThemeSwatchButton(QPushButton):
         appearance = "light" if appearance == "light" else "dark"
         self._appearance = appearance
         theme = ui_theme.THEMES[self.theme_id][self._appearance]
-        self.preview.set_theme(theme)
         self.check.setStyleSheet(
-            "QLabel#themeSwatchCheck{color:%s;font-size:13px;font-weight:700;}"
+            "QLabel#themeSwatchCheck{color:%s;font-size:12px;font-weight:700;}"
             % theme.text)
 
     def setChecked(self, checked):
@@ -3454,6 +3448,7 @@ class MainPlayerWindow(QWidget):
         self.titlebar.maximize_requested.connect(self._toggle_max)
         self.titlebar.close_requested.connect(self.close)
         self.titlebar.mini_requested.connect(self.enter_mini)
+        self.titlebar.saver_requested.connect(self.ov.open_saver)
         sl.addWidget(self.titlebar)
 
         body = QWidget()

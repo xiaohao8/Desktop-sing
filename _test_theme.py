@@ -340,7 +340,7 @@ for theme in themes:
        and "border-left: 3px solid " + theme.accent_fill in qss)
     ck(f"{theme.id}/{theme.appearance}: theme swatch preview/check/divider selectors",
        "QLabel#themeSwatchCheck" in qss and "QWidget#divider" in qss
-       and "min-height: 96px" in qss)
+       and "min-height: 30px" in qss)
     ov = T.build_qss(theme, "overlay")
     ck(f"{theme.id}/{theme.appearance}: overlay qss no placeholders",
        not placeholder_re.findall(ov),
