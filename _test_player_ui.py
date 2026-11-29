@@ -26,6 +26,7 @@ os.environ["DESKTOP_SING_LISTEN_PATH"] = os.path.join(_tmp.name, "listening.json
 
 import lyrics_overlay as L  # noqa: E402
 import lyrics_view as V  # noqa: E402
+import playlists.fetch as PF  # noqa: E402
 from app.lyrics_service import LyricsService  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
@@ -286,7 +287,7 @@ check("QQ 空歌单/错误响应不产出假曲目",
                             "total_song_num": 1001,
                             "songlist": [{"songname": "A"}]}]}))
 
-original_qq_follow = V._qq_follow
+original_qq_follow = PF._qq_follow
 qq_api_urls = []
 
 
@@ -295,12 +296,12 @@ def _fake_qq_follow(url, **kwargs):
     return url, json.dumps(qq_payload).encode("utf-8")
 
 
-V._qq_follow = _fake_qq_follow
+PF._qq_follow = _fake_qq_follow
 try:
     qq_api_tracks = V._fetch_qq_playlist_tracks(
         "https://y.qq.com/n/ryqq/playlist/1374105607")
 finally:
-    V._qq_follow = original_qq_follow
+    PF._qq_follow = original_qq_follow
 check("QQ 歌单导入请求公开 API 且不取音频",
       len(qq_api_tracks) == 2
       and "disstid=1374105607" in qq_api_urls[0]
@@ -430,7 +431,7 @@ check("网易云空歌单/错误响应不产出假曲目",
                         {"code": 200, "playlist": {
                             "trackCount": 1001, "tracks": [{"name": "A"}]}}))
 
-original_follow = V._platform_follow
+original_follow = PF._platform_follow
 netease_api_urls = []
 
 
@@ -439,12 +440,12 @@ def _fake_netease_follow(url, **kwargs):
     return url, json.dumps(netease_payload).encode("utf-8")
 
 
-V._platform_follow = _fake_netease_follow
+PF._platform_follow = _fake_netease_follow
 try:
     netease_api_tracks = V._fetch_netease_playlist_tracks(
         "https://music.163.com/#/playlist?id=3778678")
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 check("网易云导入请求公开 API 且不取音频",
       len(netease_api_tracks) == 2
       and len(netease_api_urls) == 1
@@ -459,8 +460,8 @@ expected_signature = hashlib.md5(
 check("酷狗签名按 MIT 文档的方案计算",
       kugou_signature == expected_signature, kugou_signature)
 
-original_global_id = V._kugou_playlist_global_id
-original_kugou_payload = V._kugou_api_payload
+original_global_id = PF._kugou_playlist_global_id
+original_kugou_payload = PF._kugou_api_payload
 kugou_params = []
 
 
@@ -483,14 +484,14 @@ def _fake_kugou_payload(params):
     }}
 
 
-V._kugou_playlist_global_id = _fake_global_id
-V._kugou_api_payload = _fake_kugou_payload
+PF._kugou_playlist_global_id = _fake_global_id
+PF._kugou_api_payload = _fake_kugou_payload
 try:
     kugou_tracks = V._fetch_kugou_playlist_tracks(
         "https://www.kugou.com/yy/special/single/9126490.html")
 finally:
-    V._kugou_playlist_global_id = original_global_id
-    V._kugou_api_payload = original_kugou_payload
+    PF._kugou_playlist_global_id = original_global_id
+    PF._kugou_api_payload = original_kugou_payload
 check("酷狗歌单按 global id 分页并解析元数据",
       len(kugou_tracks) == 2
       and kugou_tracks[0]["title"] == "晴天"
@@ -504,16 +505,16 @@ check("酷狗歌单按 global id 分页并解析元数据",
       (kugou_tracks, kugou_params))
 
 kugou_api_urls = []
-V._platform_follow = (
+PF._platform_follow = (
     lambda url, **kwargs: (kugou_api_urls.append(url)
                            or (url, b'{"error_code":0}'))
 )
 try:
-    V._kugou_api_payload({"begin_idx": 100,
+    PF._kugou_api_payload({"begin_idx": 100,
                           "global_collection_id":
                           "collection_3_9126490_4_0"})
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 _kugou_query = dict(urllib.parse.parse_qs(
     urllib.parse.urlparse(kugou_api_urls[0]).query))
 check("酷狗 API 使用签名 gateway 且只取元数据",
@@ -550,12 +551,12 @@ def _fake_kuwo_follow(url, **kwargs):
     ).encode("utf-8")
 
 
-V._platform_follow = _fake_kuwo_follow
+PF._platform_follow = _fake_kuwo_follow
 try:
     kuwo_tracks = V._fetch_kuwo_playlist_tracks(
         "https://www.kuwo.cn/playlist_detail/2952464073")
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 check("酷我歌单解析元数据并去重",
       len(kuwo_tracks) == 2
       and kuwo_tracks[0]["title"] == "晴天"
@@ -581,7 +582,7 @@ migu_payload = {
     },
 }
 migu_api_urls = []
-V._platform_follow = (
+PF._platform_follow = (
     lambda url, **kwargs: (migu_api_urls.append(url)
                            or (url,
                                json.dumps(migu_payload).encode("utf-8")))
@@ -590,7 +591,7 @@ try:
     migu_tracks = V._fetch_migu_playlist_tracks(
         "https://music.migu.cn/v3/music/playlist/115481041")
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 check("咪咕歌单解析元数据并去重",
       len(migu_tracks) == 2
       and migu_tracks[0]["artist"] == "周杰伦"
@@ -611,9 +612,9 @@ dispatch_calls = []
 _dispatch_names = ("_fetch_qq_playlist_tracks", "_fetch_netease_playlist_tracks",
                    "_fetch_kugou_playlist_tracks", "_fetch_kuwo_playlist_tracks",
                    "_fetch_migu_playlist_tracks")
-_dispatch_originals = {name: getattr(V, name) for name in _dispatch_names}
+_dispatch_originals = {name: getattr(PF, name) for name in _dispatch_names}
 for _name in _dispatch_names:
-    setattr(V, _name,
+    setattr(PF, _name,
             lambda url, _n=_name: dispatch_calls.append(_n)
             or [{"title": _n, "artist": "", "duration": 0.0,
                  "source": ""}])
@@ -625,7 +626,7 @@ try:
         V._load_playlist_tracks("https://%s/playlist" % _host)
 finally:
     for _name, _func in _dispatch_originals.items():
-        setattr(V, _name, _func)
+        setattr(PF, _name, _func)
 check("歌单导入按平台分派到对应适配器",
       len(dispatch_calls) == 5
       and [name.split("_")[2] for name in dispatch_calls]
@@ -693,12 +694,12 @@ fetch_failures = []
 fetch_thread = V.PlaylistFetchThread("https://example.com/playlist.m3u8")
 fetch_thread.completed.connect(fetch_results.append)
 fetch_thread.failed.connect(fetch_failures.append)
-original_fetch = V._fetch_playlist_bytes
-V._fetch_playlist_bytes = lambda url: sample_playlist.encode("utf-8")
+original_fetch = PF._fetch_playlist_bytes
+PF._fetch_playlist_bytes = lambda url: sample_playlist.encode("utf-8")
 try:
     fetch_thread.run()
 finally:
-    V._fetch_playlist_bytes = original_fetch
+    PF._fetch_playlist_bytes = original_fetch
 app.processEvents()
 check("歌单 URL 导入线程可完成",
       fetch_results == [playlist_tracks]
@@ -772,17 +773,17 @@ class _RedirectConnection:
     def close(self):
         pass
 
-original_pinned_connection = V._PinnedHTTPSConnection
+original_pinned_connection = PF._PinnedHTTPSConnection
 _RedirectConnection.requests.clear()
-V._PinnedHTTPSConnection = _RedirectConnection
+PF._PinnedHTTPSConnection = _RedirectConnection
 redirect_failure = ""
 try:
     try:
-        V._fetch_playlist_bytes("https://example.com/redirect.m3u")
+        PF._fetch_playlist_bytes("https://example.com/redirect.m3u")
     except Exception as exc:
         redirect_failure = str(exc)
 finally:
-    V._PinnedHTTPSConnection = original_pinned_connection
+    PF._PinnedHTTPSConnection = original_pinned_connection
 check("重定向到私网被拒绝",
       redirect_failure == "private-playlist-host"
       and _RedirectConnection.requests == ["/redirect.m3u"],
@@ -805,7 +806,7 @@ class _FakeTLSContext:
 
 
 tls_context = _FakeTLSContext()
-https_conn = V._PinnedHTTPSConnection(
+https_conn = PF._PinnedHTTPSConnection(
     "raw.githubusercontent.com", 443, timeout=5.0, context=tls_context)
 https_conn.pinned_ip = "93.184.216.34"
 connect_targets = []
@@ -853,16 +854,16 @@ class _PlaylistHTTPSConnection:
         self.closed = True
 
 
-original_resolve = V._playlist_public_addresses
-original_https = V._PinnedHTTPSConnection
+original_resolve = PF._playlist_public_addresses
+original_https = PF._PinnedHTTPSConnection
 _PlaylistHTTPSConnection.instances.clear()
-V._playlist_public_addresses = lambda host: [("93.184.216.34", 0)]
-V._PinnedHTTPSConnection = _PlaylistHTTPSConnection
+PF._playlist_public_addresses = lambda host: [("93.184.216.34", 0)]
+PF._PinnedHTTPSConnection = _PlaylistHTTPSConnection
 try:
-    fetched = V._fetch_playlist_bytes("https://example.com/list.m3u")
+    fetched = PF._fetch_playlist_bytes("https://example.com/list.m3u")
 finally:
-    V._playlist_public_addresses = original_resolve
-    V._PinnedHTTPSConnection = original_https
+    PF._playlist_public_addresses = original_resolve
+    PF._PinnedHTTPSConnection = original_https
 fetched_conn = (_PlaylistHTTPSConnection.instances[0]
                 if _PlaylistHTTPSConnection.instances else None)
 check("https 歌单抓取走 TLS 连接并返回数据",
@@ -883,19 +884,19 @@ class _MultiIpConnection(_PlaylistHTTPSConnection):
 
 
 _MultiIpConnection.attempts.clear()
-V._playlist_public_addresses = lambda host: [
+PF._playlist_public_addresses = lambda host: [
     ("203.0.113.10", 0), ("203.0.113.11", 0)]
-V._PinnedHTTPSConnection = _MultiIpConnection
+PF._PinnedHTTPSConnection = _MultiIpConnection
 multi_ip_data = b""
 multi_ip_error = ""
 try:
     try:
-        multi_ip_data = V._fetch_playlist_bytes("https://example.com/list.m3u")
+        multi_ip_data = PF._fetch_playlist_bytes("https://example.com/list.m3u")
     except Exception as exc:
         multi_ip_error = str(exc)
 finally:
-    V._playlist_public_addresses = original_resolve
-    V._PinnedHTTPSConnection = original_https
+    PF._playlist_public_addresses = original_resolve
+    PF._PinnedHTTPSConnection = original_https
 check("多 IP 回退：首个地址超时后改用下一个",
       multi_ip_data.startswith(b"#EXTM3U") and not multi_ip_error
       and _MultiIpConnection.attempts == ["203.0.113.10", "203.0.113.11"],
@@ -911,20 +912,20 @@ class _DeadIpConnection(_PlaylistHTTPSConnection):
 
 
 _DeadIpConnection.attempts.clear()
-V._playlist_public_addresses = lambda host: [
+PF._playlist_public_addresses = lambda host: [
     ("203.0.113.20", 0), ("203.0.113.21", 0)]
-V._PinnedHTTPSConnection = _DeadIpConnection
+PF._PinnedHTTPSConnection = _DeadIpConnection
 dead_ip_error = ""
 dead_ip_type = ""
 try:
     try:
-        V._fetch_playlist_bytes("https://example.com/list.m3u")
+        PF._fetch_playlist_bytes("https://example.com/list.m3u")
     except Exception as exc:
         dead_ip_error = str(exc)
         dead_ip_type = type(exc).__name__
 finally:
-    V._playlist_public_addresses = original_resolve
-    V._PinnedHTTPSConnection = original_https
+    PF._playlist_public_addresses = original_resolve
+    PF._PinnedHTTPSConnection = original_https
 check("多 IP 回退：全部失败时抛最后一个错误",
       dead_ip_type == "ConnectionResetError"
       and _DeadIpConnection.attempts == ["203.0.113.20", "203.0.113.21"],

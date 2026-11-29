@@ -82,6 +82,13 @@ def test_no_new_network_imports_in_ui(baseline, rows):
     assert not offenders, "视图层新增网络 import: %r" % (offenders,)
 
 
+def test_lyrics_view_has_zero_network_imports(rows):
+    """阶段 2 已完成：lyrics_view 不再直接持有任何网络 import。"""
+    row = rows.get("lyrics_view.py")
+    assert row is not None
+    assert not row["network_imports"], row["network_imports"]
+
+
 def test_no_new_oversize_files(baseline, rows):
     allowed = set(baseline["totals"].get("oversize") or [])
     current = {name for name, row in rows.items() if row["oversize"]}
