@@ -1318,8 +1318,13 @@ class LyricsCanvas(QWidget):
         if idx < 0 or idx >= len(self.lines):
             return 0.0
         t0 = float(self.lines[idx][0])
-        t1 = (float(self.lines[idx + 1][0]) if idx + 1 < len(self.lines)
-              else t0 + max(4.0, float(self.song.get("duration") or 8.0)))
+        if idx + 1 < len(self.lines):
+            t1 = float(self.lines[idx + 1][0])
+        else:
+            # 最后一句没有“下一句”可参考：按 8 秒唱完，并夹在歌曲结束前。
+            # 旧实现把整首时长加到 t0 上，末句高亮会慢到肉眼以为卡住。
+            end = float(self.song.get("duration") or 0.0)
+            t1 = min(t0 + 8.0, end) if end > t0 else t0 + 8.0
         return max(0.0, min(1.0, (self.pos - t0) / max(0.35, t1 - t0)))
 
     def paintEvent(self, e):

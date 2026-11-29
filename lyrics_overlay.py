@@ -2871,7 +2871,8 @@ class LyricOverlay(QWidget):
         if self.cur_idx + 1 < len(self.lines):
             t1 = self.lines[self.cur_idx + 1][0]
         else:
-            t1 = t0 + 8.0
+            end = float(self.song.get("duration") or 0.0)
+            t1 = min(t0 + 8.0, end) if end > t0 else t0 + 8.0
         if t1 <= t0:
             return 1.0
         return (self._lyric_pos() - t0) / (t1 - t0)
