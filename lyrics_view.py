@@ -1826,6 +1826,14 @@ class NowStage(QWidget):
         super().resizeEvent(e)
         self._apply_layout()
 
+    def _raise_stage_chrome(self):
+        # 沉浸模式下 canvas.raise_() 会盖住封面/标题/播放条；退出沉浸后
+        # 必须把它们重新抬到 canvas 之上，否则控件虽然 visible 却看不见。
+        for w in (self.source, self.track_title, self.track_artist,
+                  self.hero_cover, self.bar, self.immersive_btn):
+            if not w.isHidden():
+                w.raise_()
+
     def _apply_layout(self):
         self.backdrop.setGeometry(0, 0, self.width(), self.height())
         if self._immersive:
@@ -1866,6 +1874,7 @@ class NowStage(QWidget):
                                  self.width() - 32, bar_h)
             self.slider.setGeometry(24, 8, max(80, self.bar.width() - 48), 18)
             self.slider.raise_()
+            self._raise_stage_chrome()
             return
         self.hero_cover.show()
         top = 58
@@ -1902,6 +1911,7 @@ class NowStage(QWidget):
         self.bar.setGeometry(16, self.height() - bar_h - 16, self.width() - 32, bar_h)
         self.slider.setGeometry(24, 8, max(80, self.bar.width() - 48), 18)
         self.slider.raise_()
+        self._raise_stage_chrome()
 
     def paintEvent(self, e):
         """The full-stage canvas owns the backdrop.
@@ -2020,12 +2030,25 @@ class MiniSparkline(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        left, right, top, bottom = 14, 14, 24, 28
+        left, right, top, bottom = 14, 20, 24, 28
         maxv = max(1, max(self.values))
         n = max(1, len(self.values) - 1)
+        # 数据点太少（少于 2 天）时显示默认提示线，避免奇形怪状的折线
+        if len(self.values) < 2:
+            p.setPen(QPen(self._line, 2.0))
+            mid_y = top + (h - top - bottom) / 2.0
+            p.drawLine(int(left), int(mid_y), int(w - right), int(mid_y))
+            # 仍绘制两个圆点表示有数据
+            for i, v in enumerate(self.values):
+                y = top + (h - top - bottom) * (1.0 - v / float(maxv))
+                p.setPen(QPen(self._dot_ring, 2))
+                p.setBrush(self._dot)
+                p.drawEllipse(QRectF(left + i * (w - left - right) / max(1, len(self.values) - 1) - 4, y - 4, 8, 8))
+            return
         pts = []
         for i, v in enumerate(self.values):
-            x = left + (w - left - right) * i / n
+            # 留出右侧 2px 内边距，避免最后一点贴边
+            x = left + (w - left - right - 2) * i / n
             y = top + (h - top - bottom) * (1.0 - v / float(maxv))
             pts.append((x, y))
         p.setPen(QPen(QColor(28, 32, 38, 18), 1))
