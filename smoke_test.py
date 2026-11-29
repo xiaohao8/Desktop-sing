@@ -34,6 +34,7 @@ def check(name, fn):
         print("  FAIL-", name)
         traceback.print_exc()
 import lyrics_overlay as L                                   # noqa: E402
+import fonts as F                                           # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget, QLabel    # noqa: E402
 from PySide6.QtCore import Qt, QPoint, QPointF, QRectF, QVariantAnimation, QPropertyAnimation  # noqa: E402
 from PySide6.QtGui import QPixmap, QColor                     # noqa: E402
@@ -1199,7 +1200,7 @@ def mirror_fallback():
              "files": [("t.ttf", ["https://cdn.jsdelivr.net/x/t.ttf",
                                   "https://ghfast.top/https://github.com/x/t.ttf",
                                   "https://ghproxy.net/https://github.com/x/t.ttf"])]}
-    dst = os.path.join(L.USER_FONT_DIR, "t.ttf")
+    dst = os.path.join(F.USER_FONT_DIR, "t.ttf")
     try:
         calls = []
         class _Resp:
@@ -2263,13 +2264,13 @@ def font_download_security():
     def run(entry, by_prefix, udir):
         fh, _ = _fake_http_factory(by_prefix)
         L.urllib.request.urlopen = fh
-        prev = L.USER_FONT_DIR
-        L.USER_FONT_DIR = udir
+        prev = F.USER_FONT_DIR
+        F.USER_FONT_DIR = udir
         try:
             return L.download_font(entry)
         finally:
             L.urllib.request.urlopen = real
-            L.USER_FONT_DIR = prev
+            F.USER_FONT_DIR = prev
 
     # 1) 白名单判定
     ck(L._font_url_allowed("https://cdn.jsdelivr.net/gh/x/y.ttf"),
@@ -2364,8 +2365,8 @@ def font_download_security():
     L.urllib.request.urlopen = _fake_http_factory({
         "https://cdn.jsdelivr.net/gh/x/A.ttf": b"TAMPERED-CONTENT",
     })[0]
-    prev4 = L.USER_FONT_DIR
-    L.USER_FONT_DIR = d4
+    prev4 = F.USER_FONT_DIR
+    F.USER_FONT_DIR = d4
     try:
         entry = {"id": "x", "name": "测试", "sha256": "0" * 64,
                  "files": [("A.ttf", ["https://cdn.jsdelivr.net/gh/x/A.ttf"])]}
@@ -2376,7 +2377,7 @@ def font_download_security():
             ck("sha256" in str(ex), "哈希不符应被拒绝: " + str(ex))
     finally:
         L.urllib.request.urlopen = real
-        L.USER_FONT_DIR = prev4
+        F.USER_FONT_DIR = prev4
         import shutil as _sh
         _sh.rmtree(d4, ignore_errors=True)
 
