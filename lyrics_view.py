@@ -1289,7 +1289,7 @@ class LyricsCanvas(QWidget):
                 self._paint_current(p, text, i, y, w)
             elif self._immersive:
                 alpha = self._dim_alpha(dist)
-                f = self._font(26 if abs(dist) <= 2 else 21, bold=False)
+                f = self._font(26, bold=False)
                 p.setFont(f)
                 p.setPen(self._lyric_ink(alpha))
                 fm = QFontMetrics(f)
@@ -1307,7 +1307,7 @@ class LyricsCanvas(QWidget):
                                fm2.elidedText(tr, Qt.ElideRight, max(120, w - 80)))
             else:
                 alpha = self._dim_alpha(dist)
-                f = self._font(20 if abs(dist) <= 2 else 17, bold=False)
+                f = self._font(20, bold=False)
                 p.setFont(f)
                 p.setPen(self._lyric_ink(alpha))
                 fm = QFontMetrics(f)
