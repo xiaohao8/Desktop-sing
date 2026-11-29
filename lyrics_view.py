@@ -2010,7 +2010,9 @@ class MiniSparkline(QWidget):
         self._dot_ring = QColor(ui_theme.VIEW_DOT_RING)
         self._label = QColor(255, 255, 255, 158)
         self._label_px = 12
-        self.setMinimumHeight(170)
+        # 报告 hero 卡的实际可用高度约 278px；占位太大会让 sparkline
+        # 溢出卡片底部，零值点/日期标签被裁掉。110px 足够画 7 天曲线+日期。
+        self.setMinimumHeight(110)
 
     def set_theme(self, theme):
         self._line = _tc(theme.accent_fill)
