@@ -167,6 +167,16 @@ class SettingsPanel(QWidget):
         self._switches.append(sw)
         return sw
 
+    def _pair(self, grid, row, col, label, widget):
+        """两列网格里的「标签 + 控件」对，避免开关跑到下一列标签旁边。"""
+        lb = QLabel(label)
+        lb.setObjectName("rowlabel")
+        lb.setBuddy(widget)
+        base = 0 if col == 0 else 3
+        grid.addWidget(lb, row, base, Qt.AlignLeft | Qt.AlignVCenter)
+        grid.addWidget(widget, row, base + 1,
+                       Qt.AlignLeft | Qt.AlignVCenter)
+
     def _slider(self, lo: int, hi: int, val: int, slot, w: int = 180) -> QSlider:
         s = QSlider(Qt.Horizontal)
         s.setRange(lo, hi)
@@ -469,10 +479,11 @@ class SettingsPanel(QWidget):
         g4 = QGridLayout()
         g4.setHorizontalSpacing(16)
         g4.setVerticalSpacing(8)
-        g4.addWidget(make_row(_tr("氛围光晕"), self.glow_check), 0, 0)
-        g4.addWidget(make_row(_tr("暂停淡出"), self.pfade_check), 0, 1)
-        g4.addWidget(make_row(_tr("锁定位置"), self.lock_check), 1, 0)
-        g4.addWidget(make_row(_tr("点击穿透"), self.ct_check), 1, 1)
+        self._pair(g4, 0, 0, _tr("氛围光晕"), self.glow_check)
+        self._pair(g4, 0, 1, _tr("暂停淡出"), self.pfade_check)
+        self._pair(g4, 1, 0, _tr("锁定位置"), self.lock_check)
+        self._pair(g4, 1, 1, _tr("点击穿透"), self.ct_check)
+        g4.setColumnStretch(2, 1)
         l4.addLayout(g4)
         hb4 = QHBoxLayout()
         hb4.setSpacing(8)
@@ -618,6 +629,12 @@ class SettingsPanel(QWidget):
             kb.addWidget(lb, i // 2, i % 2)
         l6.addWidget(keys_box)
         cv.addWidget(c6)
+
+        # 「悬浮窗」「氛围屏保」是最高频入口，提到卡片区最前（应用主题工具条之后）。
+        for _card in (c4, c5):
+            cv.removeWidget(_card)
+        cv.insertWidget(0, c5)
+        cv.insertWidget(0, c4)
 
         cv.addStretch(1)
         foot = QLabel(_tr("桌面歌词 v%s · 本地运行，不上传任何数据") % APP_VERSION)

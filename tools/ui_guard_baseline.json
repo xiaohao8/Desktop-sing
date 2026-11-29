@@ -22,7 +22,7 @@
     },
     {
       "file": "i18n.py",
-      "lines": 1364,
+      "lines": 1367,
       "classes": 0,
       "functions": 4,
       "hex_literals": [],
@@ -42,46 +42,40 @@
     },
     {
       "file": "lyrics_overlay.py",
-      "lines": 4937,
+      "lines": 4939,
       "classes": 2,
       "functions": 37,
       "hex_literals": [],
       "qcolor_literals": [
         {
-          "line": 778
+          "line": 779
         },
         {
-          "line": 762
+          "line": 763
         },
         {
-          "line": 3258
+          "line": 3260
         },
         {
-          "line": 3049
+          "line": 3051
         },
         {
-          "line": 3050
-        },
-        {
-          "line": 3243
-        },
-        {
-          "line": 3244
+          "line": 3052
         },
         {
           "line": 3245
         },
         {
-          "line": 3267
+          "line": 3246
         },
         {
-          "line": 3271
+          "line": 3247
         },
         {
-          "line": 3622
+          "line": 3269
         },
         {
-          "line": 3623
+          "line": 3273
         },
         {
           "line": 3624
@@ -90,10 +84,10 @@
           "line": 3625
         },
         {
-          "line": 3629
+          "line": 3626
         },
         {
-          "line": 3630
+          "line": 3627
         },
         {
           "line": 3631
@@ -102,28 +96,28 @@
           "line": 3632
         },
         {
-          "line": 3654
+          "line": 3633
         },
         {
-          "line": 3758
+          "line": 3634
         },
         {
-          "line": 3846
+          "line": 3656
         },
         {
-          "line": 3847
+          "line": 3760
         },
         {
-          "line": 3888
+          "line": 3848
         },
         {
-          "line": 3982
+          "line": 3849
         },
         {
-          "line": 3996
+          "line": 3890
         },
         {
-          "line": 3997
+          "line": 3984
         },
         {
           "line": 3998
@@ -135,112 +129,118 @@
           "line": 4000
         },
         {
-          "line": 4027
+          "line": 4001
         },
         {
-          "line": 4047
+          "line": 4002
         },
         {
-          "line": 4048
+          "line": 4029
         },
         {
-          "line": 4087
-        },
-        {
-          "line": 4223
-        },
-        {
-          "line": 4242
-        },
-        {
-          "line": 4319
-        },
-        {
-          "line": 4323
-        },
-        {
-          "line": 1158
-        },
-        {
-          "line": 3247
-        },
-        {
-          "line": 3724
-        },
-        {
-          "line": 3805
-        },
-        {
-          "line": 3808
-        },
-        {
-          "line": 3810
-        },
-        {
-          "line": 3831
-        },
-        {
-          "line": 3849
-        },
-        {
-          "line": 3853
-        },
-        {
-          "line": 3907
-        },
-        {
-          "line": 3985
-        },
-        {
-          "line": 4031
-        },
-        {
-          "line": 4034
+          "line": 4049
         },
         {
           "line": 4050
         },
         {
-          "line": 4054
+          "line": 4089
         },
         {
-          "line": 4108
+          "line": 4225
         },
         {
-          "line": 4262
+          "line": 4244
+        },
+        {
+          "line": 4321
+        },
+        {
+          "line": 4325
+        },
+        {
+          "line": 1159
+        },
+        {
+          "line": 3249
+        },
+        {
+          "line": 3726
+        },
+        {
+          "line": 3807
+        },
+        {
+          "line": 3810
+        },
+        {
+          "line": 3812
+        },
+        {
+          "line": 3833
+        },
+        {
+          "line": 3851
+        },
+        {
+          "line": 3855
+        },
+        {
+          "line": 3909
+        },
+        {
+          "line": 3987
+        },
+        {
+          "line": 4033
+        },
+        {
+          "line": 4036
+        },
+        {
+          "line": 4052
+        },
+        {
+          "line": 4056
+        },
+        {
+          "line": 4110
         },
         {
           "line": 4264
         },
         {
-          "line": 4304
+          "line": 4266
         },
         {
           "line": 4306
         },
         {
-          "line": 4315
+          "line": 4308
         },
         {
-          "line": 4815
+          "line": 4317
         },
         {
-          "line": 1162
+          "line": 4817
         },
         {
-          "line": 1166
+          "line": 1163
         },
         {
-          "line": 3255
+          "line": 1167
         },
         {
-          "line": 3829
+          "line": 3257
         },
         {
-          "line": 3832
+          "line": 3831
         },
         {
-          "line": 4309
+          "line": 3834
+        },
+        {
+          "line": 4311
         }
       ],
       "network_imports": [],
@@ -248,46 +248,117 @@
     },
     {
       "file": "lyrics_view.py",
-      "lines": 3912,
+      "lines": 4044,
       "classes": 23,
       "functions": 14,
-      "hex_literals": [],
+      "hex_literals": [
+        {
+          "line": 1764,
+          "value": "#f2ece3"
+        },
+        {
+          "line": 1768,
+          "value": "#ffffff"
+        },
+        {
+          "line": 761,
+          "value": "#1b130c"
+        },
+        {
+          "line": 1096,
+          "value": "#1b130c"
+        },
+        {
+          "line": 1525,
+          "value": "#2c2620"
+        },
+        {
+          "line": 1526,
+          "value": "#1a140d"
+        },
+        {
+          "line": 1795,
+          "value": "#f8f2e7"
+        }
+      ],
       "qcolor_literals": [
         {
-          "line": 429
+          "line": 430
         },
         {
-          "line": 733
+          "line": 749
         },
         {
-          "line": 890
+          "line": 761
         },
         {
-          "line": 891
+          "line": 763
         },
         {
-          "line": 1431
+          "line": 900
         },
         {
-          "line": 1432
+          "line": 901
         },
         {
-          "line": 1844
+          "line": 1096
         },
         {
-          "line": 1099
+          "line": 1097
         },
         {
-          "line": 1106
+          "line": 1098
         },
         {
-          "line": 1106
+          "line": 1510
         },
         {
-          "line": 1875
+          "line": 1511
         },
         {
-          "line": 825
+          "line": 1525
+        },
+        {
+          "line": 1526
+        },
+        {
+          "line": 1527
+        },
+        {
+          "line": 1528
+        },
+        {
+          "line": 1795
+        },
+        {
+          "line": 1796
+        },
+        {
+          "line": 1994
+        },
+        {
+          "line": 813
+        },
+        {
+          "line": 814
+        },
+        {
+          "line": 1165
+        },
+        {
+          "line": 1172
+        },
+        {
+          "line": 1172
+        },
+        {
+          "line": 1596
+        },
+        {
+          "line": 2025
+        },
+        {
+          "line": 839
         }
       ],
       "network_imports": [],
@@ -381,7 +452,7 @@
     },
     {
       "file": "ui_theme.py",
-      "lines": 907,
+      "lines": 908,
       "classes": 2,
       "functions": 9,
       "hex_literals": [],
@@ -660,7 +731,7 @@
     },
     {
       "file": "media/watcher.py",
-      "lines": 1949,
+      "lines": 1951,
       "classes": 7,
       "functions": 28,
       "hex_literals": [],
@@ -680,7 +751,7 @@
     },
     {
       "file": "lyrics/fetch.py",
-      "lines": 2190,
+      "lines": 2199,
       "classes": 0,
       "functions": 72,
       "hex_literals": [],
@@ -748,11 +819,11 @@
     }
   ],
   "totals": {
-    "lines": 20597,
+    "lines": 20746,
     "classes": 53,
     "functions": 269,
-    "hex_literals": 0,
-    "qcolor_literals": 139,
+    "hex_literals": 7,
+    "qcolor_literals": 153,
     "network_imports": 7,
     "files": 29,
     "oversize": []
