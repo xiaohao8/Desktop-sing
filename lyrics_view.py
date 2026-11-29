@@ -2550,7 +2550,6 @@ class _RankList(QWidget):
 
 
 class ReportPage(QWidget):
-    clear_requested = Signal()
     play_requested = Signal()
 
     def __init__(self, tr, parent=None):
@@ -2585,12 +2584,6 @@ class ReportPage(QWidget):
         col.addWidget(self.subtitle)
         head.addLayout(col)
         head.addStretch(1)
-        self.clear_btn = ui_glass.GlassButton(
-            tr("清空听歌数据"), variant=ui_glass.DANGER)
-        self.clear_btn.setObjectName("dangerGhost")
-        self.clear_btn.setCursor(Qt.PointingHandCursor)
-        self.clear_btn.clicked.connect(self.clear_requested.emit)
-        head.addWidget(self.clear_btn)
         root.addLayout(head)
 
         # 有数据才出现的整块内容：空态时整块换成一张居中卡片，而不是留一堆
@@ -2705,7 +2698,6 @@ class ReportPage(QWidget):
         self.empty_card.setVisible(False)
 
     def set_theme(self, theme):
-        self.clear_btn.set_theme(theme)
         self.empty_go.set_theme(theme)
         self.empty_glyph.set_theme(theme)
         self.artist_rank.set_theme(theme)
@@ -2714,7 +2706,6 @@ class ReportPage(QWidget):
     def retranslate(self):
         self.title.setText(self._tr("听歌报告"))
         self.subtitle.setText(self._tr("只统计这台电脑上的真实播放时长"))
-        self.clear_btn.setText(self._tr("清空听歌数据"))
         self.month_label.setText(self._tr("本月已听"))
         self.month_unit.setText(self._tr("分钟"))
         self.artist_title.setText(self._tr("最常听歌手"))
@@ -2771,9 +2762,6 @@ class ReportPage(QWidget):
              for t in tracks[:5]])
         self.data_box.setVisible(has_data)
         self.empty_card.setVisible(not has_data)
-        # 空态下「清空」没有可清的东西：禁用按钮还留着反而像个灰亏的陷阱
-        self.clear_btn.setVisible(has_data)
-        self.clear_btn.setEnabled(has_data)
 
 
 class HistoryRow(QWidget):
@@ -3636,7 +3624,6 @@ class MainPlayerWindow(QWidget):
         self.now.seek_requested.connect(self._seek)
         self.now.immersive_requested.connect(self.toggle_immersive)
         self.report = ReportPage(self._tr)
-        self.report.clear_requested.connect(self._clear_listening)
         self.report.play_requested.connect(lambda: self.navigate("now"))
         self.playlist = PlaylistPage(
             self._tr,
