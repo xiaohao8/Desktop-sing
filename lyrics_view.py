@@ -1734,8 +1734,8 @@ class NowStage(QWidget):
 
     def set_immersive(self, on: bool):
         on = bool(on)
-        if on == self._immersive:
-            return
+        # 不提前 return：退出沉浸时即使状态标记已经是 False，也必须把
+        # 封面/标题/播放条重新 show 出来并重排一次，防止状态与可见性脱节。
         self._immersive = on
         for widget in (self.hero_cover, self.source, self.track_title,
                        self.track_artist, self.bar):
@@ -3792,12 +3792,19 @@ class MainPlayerWindow(QWidget):
             if not self.isFullScreen():
                 self.showFullScreen()
         else:
+            # 先恢复舞台内部控件，再退出全屏，避免 showNormal 触发的 resize
+            # 仍按沉浸布局排版，把封面和播放条压在隐藏状态。
+            self.now.set_immersive(False)
             self.sidebar.show()
             self.titlebar.show()
             if self.isFullScreen():
                 self.showNormal()
             else:
                 self.show()
+            self.now.set_immersive(False)
+            self.now._apply_layout()
+            self.sidebar.raise_()
+            self.titlebar.raise_()
         self.now.set_immersive(self._immersive)
         self.now.immersive_btn.setText(self._tr("退出沉浸") if self._immersive
                                        else self._tr("沉浸歌词"))
