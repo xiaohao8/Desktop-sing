@@ -1557,18 +1557,77 @@ class CoverArt(QWidget):
 
 
 class StageCover(CoverArt):
-    """Large square artwork used by the now-playing stage."""
+    """Large square artwork used by the now-playing stage.
+
+    封面四周留 SHADOW_PAD 的透明槽，在里面画多层圆角矩形叠出的柔和
+    投影 —— 舞台底色是深棕，纯色封面贴上去容易显得是「印」在背景上的，
+    一圈羽化投影把它托起来。
+    """
+
+    SHADOW_PAD = 12
 
     def __init__(self, parent=None):
         super().__init__(64, parent)
         self.setMinimumSize(260, 260)
         self.setMaximumSize(460, 460)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._shadow_pix = None
+        self._shadow_key = None
 
     def resizeEvent(self, e):
         side = max(120, min(self.width(), self.height()))
         self.setFixedSize(side, side)
         super().resizeEvent(e)
+
+    def _shadow_pixmap(self, w: int, h: int) -> QPixmap:
+        pad = self.SHADOW_PAD
+        dpr = max(1.0, self.devicePixelRatioF())
+        key = (w, h, round(dpr, 2))
+        if self._shadow_key != key or self._shadow_pix is None:
+            pm = QPixmap(int((w + 2 * pad) * dpr), int((h + 2 * pad) * dpr))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            # 由外向内逐层加浓：每层 2~3 alpha，叠出高斯味儿的羽化边缘
+            for i in range(pad, 0, -1):
+                t = 1.0 - i / pad
+                c = QColor(0, 0, 0, int(round(4 + 14 * t * t)))
+                p.setBrush(c)
+                radius = w * 0.18 + i * 0.8
+                p.drawRoundedRect(QRectF(pad - i, pad - i, w + 2 * i, h + 2 * i),
+                                  radius, radius)
+            p.end()
+            self._shadow_pix = pm
+            self._shadow_key = key
+        return self._shadow_pix
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        pad = self.SHADOW_PAD
+        w = self.width() - 2 * pad
+        h = self.height() - 2 * pad
+        p.drawPixmap(0, 0, self._shadow_pixmap(w, h))
+        r = QRectF(pad, pad, w, h)
+        path = QPainterPath()
+        path.addRoundedRect(r, w * 0.18, w * 0.18)
+        p.setClipPath(path)
+        if self.pix is not None and not self.pix.isNull():
+            p.drawPixmap(r.toRect(), self.pix)
+        else:
+            g = QLinearGradient(0, pad, w, pad + h)
+            g.setColorAt(0, self._placeholder_top)
+            g.setColorAt(1, self._placeholder_bottom)
+            p.fillRect(r, g)
+            _draw_icon(p, "note", QRectF(pad + w * 0.27, pad + h * 0.27,
+                                         w * 0.46, h * 0.46),
+                       self._placeholder_icon)
+        p.setClipping(False)
+        p.setPen(QPen(self._ring, 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        p.end()
 
 
 class NowStage(QWidget):
