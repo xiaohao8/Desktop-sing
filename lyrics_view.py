@@ -3167,6 +3167,9 @@ class PlaylistPage(QWidget):
         desc.setObjectName("playlistEmptyDesc")
         desc.setAlignment(Qt.AlignCenter)
         desc.setWordWrap(True)
+        # wordWrap 的 QLabel 在 AlignCenter 布局里会被 sizeHint 压窄，
+        # 断成「…歌词 / 页。」孤字行；给定最小宽度让整句一行放下。
+        desc.setMinimumWidth(340)
         button = ui_glass.GlassButton(
             self._tr("导入歌单"), variant=ui_glass.ACCENT)
         button.setObjectName("primary")
@@ -3177,7 +3180,7 @@ class PlaylistPage(QWidget):
         lay.addWidget(icon)
         lay.addWidget(title)
         lay.addWidget(desc)
-        lay.addWidget(button)
+        lay.addWidget(button, 0, Qt.AlignHCenter)
         self.list_lay.addWidget(card)
         self.list_lay.addStretch(1)
 
