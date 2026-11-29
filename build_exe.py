@@ -22,7 +22,7 @@ Qt6 / PySide6 需要 PyInstaller 5+（本机系统 Python 自带的是 3.6，太
     HTTP 全走 urllib（用 Python 自带的 OpenSSL 1.1），QtNetwork 只用来做 QLocalServer
     单实例 IPC，用不到 TLS；
   · 排除 setuptools / pkg_resources / pycparser 等被间接拖进来的打包期依赖；
-  · 内置字体只带 MiSans-Regular（粗体由 Qt 合成），需要全字重的用 --full。
+  · 默认内置 Noto Sans SC + 钉钉进步体（均为免费商用字体）。
 
 各项占用（单文件 exe 内部实际压缩后大小，用 _diag_exe_size.py 量的）：
   winsdk/_winrt.pyd 10.6MB | Qt6Gui 3.75 | MiSans 5.18 | Qt6Widgets 2.81 | Qt6Core 2.63
@@ -404,15 +404,17 @@ def main() -> int:
     # 内置字体目录（打包后作兜底，用户下载的字体在 %APPDATA% 下）
     fonts = os.path.join(BASE, "fonts")
     if no_font:
-        # 体积最小档：不内置字体。默认字体会落到 Microsoft YaHei UI（系统自带），
-        # 想要 MiSans 可以在设置面板的字体库里一键下载（下到 %APPDATA%，不占 exe）。
-        print("  + 不内置字体：默认用系统 Microsoft YaHei UI；MiSans 可在设置面板一键下载")
+        # 体积最小档：不内置字体，默认使用系统已有的 Noto 字体；不打包任何
+        # 版权有争议的字体。需要离线字体请用默认档（内置 Noto + 钉钉）。
+        print("  + 不内置字体：仅使用系统已有字体")
     elif os.path.isdir(fonts):
         if full_fonts:
             cmd += ["--add-data", fonts + os.pathsep + "fonts"]
         else:
+            # fonts/ 目录只保留可打包的免费字体（Noto Sans SC / 钉钉进步体）；
+            # Noto 是可变字体，文件名不含 Regular，必须整目录收录。
             keep = [f for f in sorted(os.listdir(fonts))
-                    if f.lower().endswith((".ttf", ".otf", ".ttc")) and "Regular" in f]
+                    if f.lower().endswith((".ttf", ".otf", ".ttc"))]
             # 用系统临时目录：每次都是干净的新目录，免去 rmtree
             import tempfile
             tmp = tempfile.mkdtemp(prefix="dl_fonts_")

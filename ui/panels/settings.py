@@ -661,7 +661,7 @@ class SettingsPanel(QWidget):
         ov = self.ov
         self.font_combo.blockSignals(True)
         self.font_combo.clear()
-        self.font_combo.addItem(_tr("默认（MiSans / 雅黑）"), "")
+        self.font_combo.addItem(_tr("默认（Noto Sans SC）"), "")
         for fam in _fonts.LOADED_FAMILIES:                       # 字体库（已下载 / 自带）
             self.font_combo.addItem(_tr("%s   · 字体库") % fam, fam)
         sys_fams = set(QFontDatabase.families())
@@ -1226,7 +1226,7 @@ class SettingsPanel(QWidget):
                 pass
         qss = """
         QWidget { background: transparent; color: #dfe4ee; font-size: 13px;
-                  font-family: "Microsoft YaHei UI"; }
+                  font-family: "Noto Sans SC"; }
         /* 头部比内容区略亮一档 + 下边缘一条落影线：滚动内容往上顶时能读出层次 */
         QWidget#head { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                                    stop:0 #1b202a, stop:1 #131720);

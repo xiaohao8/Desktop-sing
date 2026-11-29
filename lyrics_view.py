@@ -62,7 +62,8 @@ def _ui_font_family() -> str:
     try:
         from PySide6.QtGui import QFontDatabase
         fams = set(QFontDatabase.families())
-        for name in ("Microsoft YaHei UI", "Microsoft YaHei", "MiSans", "Segoe UI"):
+        for name in ("Noto Sans SC", "DingTalk JinBuTi",
+                     "Alibaba PuHuiTi 3.0", "LXGW WenKai"):
             if name in fams:
                 _UI_FONT_FAMILY_CACHE = name
                 return name
@@ -71,7 +72,7 @@ def _ui_font_family() -> str:
     try:
         _UI_FONT_FAMILY_CACHE = QApplication.font().family()
     except Exception:
-        _UI_FONT_FAMILY_CACHE = "Microsoft YaHei UI"
+        _UI_FONT_FAMILY_CACHE = "Noto Sans SC"
     return _UI_FONT_FAMILY_CACHE
 
 

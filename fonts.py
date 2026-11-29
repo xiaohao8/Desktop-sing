@@ -10,23 +10,23 @@ from PySide6.QtGui import QFont, QFontDatabase
 from app.env import APP_DIR, CFG_DIR, BROWSER_UA, log
 
 
-# 字体（main 里加载 fonts/ 下的 MiSans，失败时回落）
-FONT_CUR = "Microsoft YaHei UI"   # 当前句
-FONT_REG = "Microsoft YaHei UI"   # 下一句/次要
-FONT_MED = "Microsoft YaHei UI"   # 标题行
+# 字体（main 里加载 fonts/ 下的 Noto Sans SC / 钉钉进步体，失败时回落）
+FONT_CUR = "Noto Sans SC"   # 当前句
+FONT_REG = "Noto Sans SC"   # 下一句/次要
+FONT_MED = "Noto Sans SC"   # 标题行
 CUR_BOLD = True
 
-# 字体回退链：用户选的字体只负责「好看」，缺字必须由后面的系统字体补上。
-# 2026-11-23 实测事故：钉钉进步体/MiSans 都不含谚文，韩文歌词整行被画成方块。
-# 顺序有意为之——中文优先雅黑（覆盖最全），韩文/日文各用系统自带的专用字体，
-# 最后才是符号与 emoji。缺哪个都不影响，Qt 会跳过不存在的族名。
+# 字体回退链：优先只用可打包的免费字体；韩文/日文补字仍交给系统字体
+# （只读取系统已有字体，不打包、不随安装包分发）。缺哪个都不影响，
+# Qt 会跳过不存在的族名。
 FONT_FALLBACKS = (
-    "Microsoft YaHei UI",
+    "Noto Sans SC",
+    "DingTalk JinBuTi",
+    "Alibaba PuHuiTi 3.0",
+    "LXGW WenKai",
     "Malgun Gothic",
     "Yu Gothic UI",
     "MS UI Gothic",
-    "Segoe UI Symbol",
-    "Segoe UI Emoji",
 )
 
 # 字体目录：程序自带的 fonts/（只读）+ 用户下载的 %APPDATA%/Desktop-sing/fonts（可写）
@@ -49,7 +49,7 @@ FONT_LIBRARY = [
                  "https://ghfast.top/https://github.com/muzihuaner/txfont/raw/main/DingTalk%20JinBuTi.ttf",
                  "https://ghproxy.net/https://github.com/muzihuaner/txfont/raw/main/DingTalk%20JinBuTi.ttf"])]},
     {"id": "misans", "name": "MiSans", "mb": 7.9,
-     "note": "小米出品，中性清晰，默认字体，免费商用",
+     "note": "仅调用系统已有字体，不打包进安装包",
      "files": [("MiSans-Static.ttf",
                 ["https://cdn.jsdelivr.net/gh/adivenxnataly/MiSans@main/MiSans/MiSans-Static.ttf",
                  "https://ghfast.top/https://github.com/adivenxnataly/MiSans/raw/main/MiSans/MiSans-Static.ttf",
@@ -225,8 +225,6 @@ _SYSTEM_FALLBACK_FILES = (
     ("Malgun Gothic", "malgun.ttf"),
     ("Yu Gothic UI", "YuGothR.ttc"),
     ("MS UI Gothic", "msgothic.ttc"),
-    ("Segoe UI Symbol", "seguisym.ttf"),
-    ("Segoe UI Emoji", "seguiemj.ttf"),
 )
 
 
@@ -300,7 +298,7 @@ def load_font_file(path: str) -> list:
 
 
 def _load_fonts():
-    """扫描字体目录（自带 + 已下载）全部加载；MiSans 作为默认首选"""
+    """扫描字体目录（自带 + 已下载）全部加载；Noto Sans SC 作为默认首选。"""
     global FONT_CUR, FONT_REG, FONT_MED, CUR_BOLD, LOADED_FAMILIES
     _register_system_fallback_fonts()
     loaded = []
@@ -313,16 +311,19 @@ def _load_fonts():
             seen.add(f)
             fams.append(f)
     LOADED_FAMILIES = fams
-    if "MiSans Semibold" in fams:
-        FONT_CUR, CUR_BOLD = "MiSans Semibold", False
-    elif "MiSans" in fams:
-        FONT_CUR, CUR_BOLD = "MiSans", False
-    if "MiSans Medium" in fams:
-        FONT_MED = "MiSans Medium"
-    elif "MiSans" in fams:
-        FONT_MED = "MiSans"
-    if "MiSans" in fams:
-        FONT_REG = "MiSans"
+    if "Noto Sans SC" in fams:
+        FONT_CUR, FONT_REG, FONT_MED = "Noto Sans SC", "Noto Sans SC", "Noto Sans SC"
+        CUR_BOLD = True
+    elif "DingTalk JinBuTi" in fams:
+        FONT_CUR, FONT_REG, FONT_MED = ("DingTalk JinBuTi",
+                                        "DingTalk JinBuTi",
+                                        "DingTalk JinBuTi")
+        CUR_BOLD = False
+    elif "Alibaba PuHuiTi 3.0" in fams:
+        FONT_CUR, FONT_REG, FONT_MED = ("Alibaba PuHuiTi 3.0",
+                                        "Alibaba PuHuiTi 3.0",
+                                        "Alibaba PuHuiTi 3.0")
+        CUR_BOLD = True
     try:
         import lyrics_view
         lyrics_view.reset_ui_font_cache()

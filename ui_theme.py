@@ -171,9 +171,9 @@ def _theme(
                          else "rgba(255,255,255,.95)"),
         glass_shadow=("rgba(0,0,0,.30)" if appearance == "dark"
                       else "rgba(20,20,24,.10)"),
-        font_display='"Segoe UI Variable Display", "Segoe UI", "MiSans", "Microsoft YaHei UI"',
-        font_text='"Segoe UI Variable Text", "Segoe UI", "MiSans", "Microsoft YaHei UI"',
-        font_cjk='"MiSans", "Microsoft YaHei UI", sans-serif',
+        font_display='"Noto Sans SC", "DingTalk JinBuTi", "Alibaba PuHuiTi 3.0", sans-serif',
+        font_text='"Noto Sans SC", "DingTalk JinBuTi", "Alibaba PuHuiTi 3.0", sans-serif',
+        font_cjk='"Noto Sans SC", "DingTalk JinBuTi", "Alibaba PuHuiTi 3.0", sans-serif',
         fs_display=34,
         fs_title=22,
         fs_heading=17,
