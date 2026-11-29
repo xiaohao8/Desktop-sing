@@ -276,6 +276,41 @@ THEMES: dict[str, dict[str, Theme]] = {
 }
 
 
+# ---- UI 质感令牌（v2.4.18）：集中在主题系统，供 overlay/控件/面板共用 ----
+UI_R_CARD = 22                 # 卡片圆角
+UI_R_CTRL = 14                 # 按钮 / 下拉圆角
+UI_R_ICONBTN = 16              # 图标按钮（头部控制键）圆角
+UI_R_PREVIEW = 16              # 屏保缩略图圆角
+UI_CARD_TOP = "#272e3b"        # 卡片顶部受光带
+UI_CARD_BODY = "#1d222c"       # 卡片主体
+UI_CARD_BOT = "#161a22"        # 卡片底部（略暗 = 落影）
+UI_CTRL_TOP = "#2b313e"        # 按钮渐变顶色
+UI_CTRL_BOT = "#20242e"        # 按钮渐变底色
+UI_EDGE_HI = "rgba(255,255,255,46)"     # 上边缘描边（接光）
+UI_EDGE_LO = "rgba(0,0,0,96)"           # 下边缘描边（落影）
+UI_EDGE_MID = "rgba(255,255,255,24)"    # 左右描边（中性）
+UI_GROOVE = "#070910"          # 凹槽（滑块轨道 / 分段轨道）打底色
+
+# 悬浮条固定配色主题（封面取色之外的固定色板）
+OVERLAY_COLOR_THEMES = (
+    ("mist",     "晨雾蓝", "#7dd3fc", "#c4b5fd"),
+    ("aurora",   "极光",   "#5eead4", "#7dd3fc"),
+    ("lime",     "青柠",   "#bef264", "#4ade80"),
+    ("emerald",  "翡翠",   "#34d399", "#a3e635"),
+    ("mint",     "薄荷",   "#6ee7b7", "#93c5fd"),
+    ("sea",      "海盐",   "#93c5fd", "#e0f2fe"),
+    ("lavender", "薰衣草", "#c4b5fd", "#f0abfc"),
+    ("violet",   "星夜紫", "#a78bfa", "#818cf8"),
+    ("rose",     "玫瑰粉", "#fb7185", "#e879f9"),
+    ("sakura",   "樱花",   "#fda4af", "#f0abfc"),
+    ("sunset",   "落日橙", "#fdba74", "#f472b6"),
+    ("peach",    "蜜桃",   "#fca5a5", "#fdba74"),
+    ("amber",    "琥珀金", "#fcd34d", "#fb923c"),
+    ("graphite", "石墨银", "#cbd5e1", "#94a3b8"),
+)
+OVERLAY_COLOR_THEME_MAP = {t[0]: t for t in OVERLAY_COLOR_THEMES}
+
+
 def system_animations_enabled() -> bool:
     """Whether Windows animations are enabled (Reduce Motion is off)."""
     for module_name in ("winsdk", "winrt"):

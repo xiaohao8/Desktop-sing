@@ -15,14 +15,14 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QScrollArea, QSlider,
                               QVBoxLayout, QWidget)
 
 # ---- 从主文件提取真实类定义，避免测试与实现两套代码漂移 ----
-src = io.open("lyrics_overlay.py", encoding="utf-8").read()
+src = io.open(os.path.join("ui", "widgets.py"), encoding="utf-8").read()
 tree = ast.parse(src)
 cls = next(n for n in tree.body
            if isinstance(n, ast.ClassDef) and n.name == "_WheelToScroll")
 mod = ast.Module(body=[cls], type_ignores=[])
 ast.fix_missing_locations(mod)
 ns = dict(globals())
-exec(compile(mod, "lyrics_overlay.py:_WheelToScroll", "exec"), ns)
+exec(compile(mod, "ui/widgets.py:_WheelToScroll", "exec"), ns)
 WheelToScroll = ns["_WheelToScroll"]
 
 app = QApplication.instance() or QApplication([])

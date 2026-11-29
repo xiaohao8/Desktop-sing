@@ -35,6 +35,9 @@ def check(name, fn):
         traceback.print_exc()
 import lyrics_overlay as L                                   # noqa: E402
 import fonts as F                                           # noqa: E402
+import lyrics.fetch as LF                                   # noqa: E402
+import app.cache as APP_CACHE                               # noqa: E402
+import app.config as APP_CONFIG                             # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget, QLabel    # noqa: E402
 from PySide6.QtCore import Qt, QPoint, QPointF, QRectF, QVariantAnimation, QPropertyAnimation  # noqa: E402
 from PySide6.QtGui import QPixmap, QColor                     # noqa: E402
@@ -1517,7 +1520,7 @@ def position_presets():
 check("position presets", position_presets)
 print("[26] 多源并行抓词：快源先到即用、慢源不得拖链路（打桩，不走网络）")
 def parallel_fetch():
-    real = L._fetch_source
+    real = LF._fetch_source
     def mk(lines_n, words_n, trans_n, singer=""):
         lines = [[i * 3.0, "第%d句" % i] for i in range(lines_n)]
         words = {i: [[i * 3.0, 0.5, "字"]] for i in range(words_n)}
@@ -1532,15 +1535,15 @@ def parallel_fetch():
             if delay:
                 time.sleep(delay)
             return cand
-        L._fetch_source = fake
+        LF._fetch_source = fake
         try:
             t0 = time.perf_counter()
-            lines, words, trans, cover, used, by_src, singer_ok, netdown, roma = L._gather_sources(
+            lines, words, trans, cover, used, by_src, singer_ok, netdown, roma = LF._gather_sources(
                 "q", "t", artist, 200.0, False)
             return (time.perf_counter() - t0, lines, words, trans, used, by_src,
                     singer_ok)
         finally:
-            L._fetch_source = real
+            LF._fetch_source = real
     try:
         # 1) 慢源（LRCLIB 2.2s）绝不能挡住链路：国内源已给满配 → 必须立刻收工
         dt, lines, words, trans, used, _, _ = run({
@@ -1589,7 +1592,7 @@ def parallel_fetch():
         assert used == "qq", "被无逐字的 LRCLIB 覆盖了: " + str(used)
         assert len(lines) == 30
     finally:
-        L._fetch_source = real
+        LF._fetch_source = real
 check("parallel fetch", parallel_fetch)
 def singer_mismatch_guard():
     """错配否决：歌手对不上的候选不能靠「有逐字」抢赢（v2.0.1 起）"""
@@ -1624,7 +1627,7 @@ def singer_mismatch_guard():
                           "杨千嬅", "杨坤")
     assert good > bad, (good, bad)
     # 4) 多源竞速时错配不得胜出（score_lyrics 的 -60 生效）
-    real = L._fetch_source
+    real = LF._fetch_source
     def mk(n, w, singer):
         return {"lines": [[i * 3.0, "第%d句" % i] for i in range(n)],
                 "words": {i: [[i * 3.0, 0.5, "字"]] for i in range(w)},
@@ -1636,12 +1639,12 @@ def singer_mismatch_guard():
         if delay:
             time.sleep(delay)
         return cand
-    L._fetch_source = fake
+    LF._fetch_source = fake
     try:
-        _l, _w, _t, _c, used, _b, singer_ok, _nd, _rm = L._gather_sources(
+        _l, _w, _t, _c, used, _b, singer_ok, _nd, _rm = LF._gather_sources(
             "无所谓 杨千嬅", "无所谓", "杨千嬅", 200.0, False)
     finally:
-        L._fetch_source = real
+        LF._fetch_source = real
     assert used == "kugou", "错配的逐字版本抢赢了: " + str(used)
     assert singer_ok, "歌手正确的候选应标记 singer_ok=True"
     # 5) 翻唱元数据 vs 真错配：靠歌词内容交叉验证区分，不能一刀切
@@ -1657,12 +1660,12 @@ def singer_mismatch_guard():
             if delay:
                 time.sleep(delay)
             return cand
-        L._fetch_source = fake2
+        LF._fetch_source = fake2
         try:
-            return L._gather_sources(title + " " + artist, title, artist,
+            return LF._gather_sources(title + " " + artist, title, artist,
                                      200.0, False)[:7]
         finally:
-            L._fetch_source = real
+            LF._fetch_source = real
 
     # 5a) 两源歌词**不同**且歌手都不符 → 真错配，必须报出来
     _l, _w, _t, _c, used, _b, sk = probe(
@@ -1740,11 +1743,11 @@ check("info line filter", info_line_filter)
 def cache_prune_report():
     """清理缓存：删不掉的文件要如实上报，不能静默说「已清理」"""
     import shutil as _sh, tempfile as _tf
-    real = L.CACHE_DIR
+    real = APP_CACHE.CACHE_DIR
     try:
         # 1) 全部可删 → 删干净、不报错
         d = _tf.mkdtemp(prefix="ds_p1_")
-        L.CACHE_DIR = d
+        APP_CACHE.CACHE_DIR = d
         for i in range(3):
             with open(os.path.join(d, "c%d.json" % i), "w", encoding="utf-8") as f:
                 f.write('{}')
@@ -1754,7 +1757,7 @@ def cache_prune_report():
 
         # 2) 只读文件 → Windows 上最常见的「删不掉」，应清属性后删掉
         d = _tf.mkdtemp(prefix="ds_p2_")
-        L.CACHE_DIR = d
+        APP_CACHE.CACHE_DIR = d
         p = os.path.join(d, "ro.json")
         with open(p, "w", encoding="utf-8") as f:
             f.write('{}')
@@ -1765,13 +1768,13 @@ def cache_prune_report():
 
         # 3) 真删不掉（用目录冒充） → 必须如实返回失败数，供 UI 提示
         d = _tf.mkdtemp(prefix="ds_p3_")
-        L.CACHE_DIR = d
+        APP_CACHE.CACHE_DIR = d
         os.makedirs(os.path.join(d, "locked.json"))   # 删不掉的目录
         failed = L.prune_cache(force=True)
         assert failed and failed > 0, "删不掉却报成功，用户会以为已清干净"
         _sh.rmtree(d, ignore_errors=True)
     finally:
-        L.CACHE_DIR = real
+        APP_CACHE.CACHE_DIR = real
 check("cache prune report", cache_prune_report)
 
 # ======================================================================
@@ -1893,28 +1896,28 @@ def mismatch_ui_flow():
               "trans": [], "sk": False, "words": {}}
     with open(cp, "w", encoding="utf-8") as f:
         _json.dump(seeded, f, ensure_ascii=False)
-    real_gather = L._gather_sources
+    real_gather = LF._gather_sources
     try:
         # 2a) 非严格：命中缓存，且 sk=False 原样透出（界面据此标注）
-        L._gather_sources = lambda *a, **k: ([], {}, [], None, "", {}, True, False, [])
+        LF._gather_sources = lambda *a, **k: ([], {}, [], None, "", {}, True, False, [])
         cl, _cw, _cv, _ct, sk, _nd, _rm = L.fetch_lyrics("smoke-strict", "smoke-artist")
         assert cl == [[0.0, "缓存里的错配歌词"]], cl
         assert sk is False, "缓存里 sk=False 应透出为 singer_ok=False"
         # 2b) 严格：绕过缓存（否则读到的还是这份错的）+ 错配结果直接丢弃
-        L._gather_sources = lambda *a, **k: (
+        LF._gather_sources = lambda *a, **k: (
             [[0.0, "同名歌歌词"]], {}, [], None, "qq", {}, False, False, [])
         dl, _dw, _dv, _dt, dsk, _nd, _rm = L.fetch_lyrics("smoke-strict", "smoke-artist",
                                                 strict_artist=True)
         assert dl == [], "严格模式应丢弃错配结果: %r" % (dl,)
         assert dsk is False, dsk
         # 2c) 严格 + 歌手对版：正常放行
-        L._gather_sources = lambda *a, **k: (
+        LF._gather_sources = lambda *a, **k: (
             [[0.0, "正确歌手的歌词"]], {}, [], None, "qq", {}, True, False, [])
         gl, _gw, _gv, _gt, gsk, _nd, _rm = L.fetch_lyrics("smoke-strict", "smoke-artist",
                                                 strict_artist=True)
         assert gl == [[0.0, "正确歌手的歌词"]] and gsk is True, (gl, gsk)
     finally:
-        L._gather_sources = real_gather
+        LF._gather_sources = real_gather
         if _os.path.exists(cp):
             _os.remove(cp)
 
@@ -1980,15 +1983,15 @@ def async_fetch_ordering():
         if not cond:
             fails.append(why)
 
-    real_http, real_fetch = L.http_get, L.fetch_lyrics
+    real_http, real_fetch = LF.http_get, L.fetch_lyrics
     # 封面磁盘缓存必须隔离：真实 CACHE_DIR 里残留的 cover-*.bytes 会让
     # fetch_cover_image 直接命中缓存、根本不发请求，断言「只请求一次」就
     # 变成「一次都没请求」。这是测试隔离问题，不是产品回归。
-    real_cover_dir = L.COVER_CACHE_DIR
-    real_mem_cache = dict(L._COVER_MEMORY_CACHE)
+    real_cover_dir = LF.COVER_CACHE_DIR
+    real_mem_cache = dict(LF._COVER_MEMORY_CACHE)
     cover_tmp = tempfile.mkdtemp(prefix="ds_cover_cache_")
-    L.COVER_CACHE_DIR = cover_tmp
-    L._COVER_MEMORY_CACHE.clear()
+    LF.COVER_CACHE_DIR = cover_tmp
+    LF._COVER_MEMORY_CACHE.clear()
     calls = []
 
     def fake_http(url, headers=None, timeout=8.0):
@@ -2007,7 +2010,7 @@ def async_fetch_ordering():
 
     def run():
         calls[:] = []
-        L.http_get = fake_http
+        LF.http_get = fake_http
         L.fetch_lyrics = fake_fetch
         ov = _mk_overlay()
         stamps = {}
@@ -2061,7 +2064,7 @@ def async_fetch_ordering():
         # --- 过期封面必须丢弃：期间用户已切歌
         t0 = _t.perf_counter()
         ov2 = _mk_overlay()
-        L.http_get = fake_http
+        LF.http_get = fake_http
         L.fetch_lyrics = fake_fetch
         ov2._apply_media({"title": "晴天", "artist": "周杰伦", "cover": None})
         stale_id = ov2._req_id
@@ -2092,7 +2095,7 @@ def async_fetch_ordering():
         buf = QBuffer()
         buf.open(QBuffer.ReadWrite)
         png_q.save(buf, "PNG")
-        L.http_get = fake_http
+        LF.http_get = fake_http
         L.fetch_lyrics = fake_fetch
         ov4._apply_media({"title": "晴天", "artist": "周杰伦",
                           "cover": bytes(buf.data())})
@@ -2104,10 +2107,10 @@ def async_fetch_ordering():
            "SMTC 已带封面却仍下载了封面（%d 次，白流 bandwidth）" % len(calls))
 
     finally:
-        L.http_get, L.fetch_lyrics = real_http, real_fetch
-        L.COVER_CACHE_DIR = real_cover_dir
-        L._COVER_MEMORY_CACHE.clear()
-        L._COVER_MEMORY_CACHE.update(real_mem_cache)
+        LF.http_get, L.fetch_lyrics = real_http, real_fetch
+        LF.COVER_CACHE_DIR = real_cover_dir
+        LF._COVER_MEMORY_CACHE.clear()
+        LF._COVER_MEMORY_CACHE.update(real_mem_cache)
         shutil.rmtree(cover_tmp, ignore_errors=True)
 
     for w in fails:
@@ -2128,10 +2131,10 @@ def config_atomic_write():
         if not cond:
             fails.append(why)
 
-    real = L.CONFIG_PATH
+    real = APP_CONFIG.CONFIG_PATH
     d = _tf.mkdtemp(prefix="ds_cfg_")
     p = os.path.join(d, "config.json")
-    L.CONFIG_PATH = p
+    APP_CONFIG.CONFIG_PATH = p
     try:
         cfg = {"font_scale": 1.35, "color_theme": "aurora", "hotkeys": True,
                "opacity": 0.78, "pos_x": 1840, "pos_y": 320,
@@ -2209,7 +2212,7 @@ def config_atomic_write():
         ck(L.load_config() == {}, "无配置文件时不该返回非空")
 
     finally:
-        L.CONFIG_PATH = real
+        APP_CONFIG.CONFIG_PATH = real
         _sh.rmtree(d, ignore_errors=True)
     for w in fails:
         check("config atomic write",
