@@ -200,13 +200,13 @@ def menu_qss(accent: QColor, theme=None) -> str:
         if check else "QMenu::indicator:checked { background: __A__; border-radius: 4px; }"
 
     qss = """
-    QMenu { background: #15181f; color: #dfe4ee;
+    QMenu { background: __MENU_BG__; color: __MENU_TEXT__;
             font-family: "Microsoft YaHei UI"; font-size: 13px;
             border: 1px solid rgba(255,255,255,26); border-radius: 10px;
             padding: 6px; }
     QMenu::item { padding: 7px 30px 7px 26px; border-radius: 7px; }
-    QMenu::item:selected { background: __A__; color: #10131a; }
-    QMenu::item:disabled { color: #6f7787; }
+    QMenu::item:selected { background: __A__; color: __MENU_ON_ACCENT__; }
+    QMenu::item:disabled { color: __MENU_DISABLED__; }
     QMenu::separator { height: 1px; background: rgba(255,255,255,22); margin: 6px 10px; }
     QMenu::indicator { width: 14px; height: 14px; margin-left: 7px; }
     __CHECK__
@@ -214,7 +214,11 @@ def menu_qss(accent: QColor, theme=None) -> str:
     """
     return (qss.replace("__CHECK__", check_rule)
                .replace("__ARROW__", arrow_rule)
-               .replace("__A__", a))
+               .replace("__A__", a)
+               .replace("__MENU_BG__", ui_theme.MENU_BG)
+               .replace("__MENU_TEXT__", ui_theme.MENU_TEXT)
+               .replace("__MENU_ON_ACCENT__", ui_theme.MENU_ON_ACCENT)
+               .replace("__MENU_DISABLED__", ui_theme.MENU_DISABLED))
 
 
 def make_media_icon(kind: str, color: QColor = None, size: int = 18) -> QIcon:
@@ -315,7 +319,7 @@ def _ui_glyph_url(name: str, draw) -> str:
     return path.replace("\\", "/")
 
 
-def _draw_chevron(p: QPainter, ss: int, down: bool = True, color: str = "#9aa3b5"):
+def _draw_chevron(p: QPainter, ss: int, down: bool = True, color: str = "ui_theme.DRAW_ICON_MUTED"):
     """两笔连成一个 chevron（不引 QPolygonF，少一个依赖）"""
     pen = QPen(QColor(color), 2.4)
     pen.setCapStyle(Qt.RoundCap)
@@ -329,7 +333,7 @@ def _draw_chevron(p: QPainter, ss: int, down: bool = True, color: str = "#9aa3b5
         p.drawLine(QPointF(15.0, 12.0), QPointF(9.5, 17.5))
 
 
-def _draw_check(p: QPainter, ss: int, color: str = "#ffffff"):
+def _draw_check(p: QPainter, ss: int, color: str = "__DRAW_ICON_WHITE__"):
     """白色对勾——QSS 里叠在主色圆角块上，两层一起读出「已选中」"""
     pen = QPen(QColor(color), 3.0)
     pen.setCapStyle(Qt.RoundCap)
@@ -438,23 +442,28 @@ def build_message_box(parent, title: str, text: str, informative: str = "",
         box.setInformativeText(informative)
     box.setIcon(QMessageBox.Warning if warning else QMessageBox.Information)
     box.setStyleSheet("""
-    QMessageBox { background: #15181f; }
-    QMessageBox QLabel { color: #dfe4ee; font-family: "Microsoft YaHei UI"; font-size: 13px; }
-    QMessageBox QLabel#qt_msgbox_informativelabel { color: #98a0b2; font-size: 12px; }
+    QMessageBox { background: __MENU_BG__; }
+    QMessageBox QLabel { color: __MENU_TEXT__; font-family: "Microsoft YaHei UI"; font-size: 13px; }
+    QMessageBox QLabel#qt_msgbox_informativelabel { color: __MSGBOX_HINT__; font-size: 12px; }
     QMessageBox QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                                          stop:0 rgba(255,255,255,16), stop:1 rgba(255,255,255,6));
-                              color: #dfe4ee;
+                              color: __MENU_TEXT__;
                               border: 1px solid rgba(255,255,255,20);
                               border-top-color: rgba(255,255,255,40);
                               border-radius: 12px; padding: 6px 18px; min-width: 60px; }
     QMessageBox QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                                                stop:0 rgba(255,255,255,28), stop:1 rgba(255,255,255,10));
                                    border-color: rgba(255,255,255,34);
-                                   border-top-color: rgba(255,255,255,60); color: #ffffff; }
-    QMessageBox QPushButton:default { background: __A__; color: #10131a;
+                                   border-top-color: rgba(255,255,255,60); color: __DRAW_ICON_WHITE__; }
+    QMessageBox QPushButton:default { background: __A__; color: __MENU_ON_ACCENT__;
                                       border: 1px solid rgba(255,255,255,46); font-weight: 700; }
-    QMessageBox QPushButton:default:hover { background: #ffffff; }
-    """.replace("__A__", a))
+    QMessageBox QPushButton:default:hover { background: __DRAW_ICON_WHITE__; }
+    """.replace("__A__", a)
+       .replace("__MENU_BG__", ui_theme.MENU_BG)
+       .replace("__MENU_TEXT__", ui_theme.MENU_TEXT)
+       .replace("__MENU_ON_ACCENT__", ui_theme.MENU_ON_ACCENT)
+       .replace("__MSGBOX_HINT__", ui_theme.MSGBOX_HINT)
+       .replace("__DRAW_ICON_WHITE__", ui_theme.DRAW_ICON_WHITE))
     return box
 
 

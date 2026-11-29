@@ -31,8 +31,6 @@ import sys
 import threading
 import time
 import traceback
-import urllib.parse
-import urllib.request
 import uuid
 import zlib
 
@@ -226,7 +224,7 @@ MARGIN_N, COVER_N, GAP_N = 12, 54, 13   # 原生浮字样式
 MARGIN_IOS, IOS_COVER, IOS_GAP, IOS_RADIUS = 20, 84, 16, 24
 # 声波频谱卡片（内部 key 仍是 spotify，见 STYLE_NAMES 处的说明）
 MARGIN_SP, SP_PAD_L, SP_PAD_R, SP_GAP, SP_COVER, SP_RADIUS = 22, 16, 18, 14, 64, 14
-SPOTIFY_GREEN = QColor("#1DB954")
+SPOTIFY_GREEN = QColor(ui_theme.SPOTIFY_GREEN)
 # 黑胶唱片
 VINYL_DISC, VINYL_GAP, MARGIN_V = 104, 18, 16
 
@@ -261,19 +259,11 @@ GAP_DIM_SPAN_RATIO = 2.5    # 「本行时长 > 中位间隔 × 这个倍数」�
 #   ③ 交互态反转受光方向 —— 按下时顶部变暗、内部压深，读成"被按进去"。
 # 这几个数值以前散落在各条 QSS 里各写各的，视觉语言不统一；现在集中到一处，
 # 面板 / 控件 / 菜单 / 浮层共用同一套"光从上方来"的假设。
-UI_R_CARD = 22                 # 卡片圆角
-UI_R_CTRL = 14                 # 按钮 / 下拉圆角
-UI_R_ICONBTN = 16              # 图标按钮（头部控制键）圆角
-UI_CARD_TOP = "#272e3b"        # 卡片顶部受光带
-UI_CARD_BODY = "#1d222c"       # 卡片主体
-UI_CARD_BOT = "#161a22"        # 卡片底部（略暗 = 落影）
-UI_CTRL_TOP = "#2b313e"        # 按钮渐变顶色
-UI_CTRL_BOT = "#20242e"        # 按钮渐变底色
-UI_EDGE_HI = "rgba(255,255,255,46)"     # 上边缘描边（接光）
-UI_EDGE_LO = "rgba(0,0,0,96)"           # 下边缘描边（落影）
-UI_EDGE_MID = "rgba(255,255,255,24)"    # 左右描边（中性）
-UI_GROOVE = "#070910"          # 凹槽（滑块轨道 / 分段轨道）打底色
-UI_R_PREVIEW = 16              # 屏保缩略图圆角（比大卡片小，贴合 252x142 尺寸）
+from ui_theme import (
+    UI_R_CARD, UI_R_CTRL, UI_R_ICONBTN, UI_CARD_TOP, UI_CARD_BODY,
+    UI_CARD_BOT, UI_CTRL_TOP, UI_CTRL_BOT, UI_EDGE_HI, UI_EDGE_LO,
+    UI_EDGE_MID, UI_GROOVE, UI_R_PREVIEW,
+)  # noqa: F401
 
 # 逐字卡拉OK的「柔性波前」（v2.4.18）：正在唱的那个字沿字宽铺横向渐变，
 # 让"唱过/未唱"的边界是渐隐而不是硬切。关掉即回到"整字平色"的旧观感——
@@ -969,14 +959,14 @@ class LyricOverlay(QWidget):
         self._line_anim = QVariantAnimation(self)
         # 轮询已缩短到 120ms，入场动画再压到 200ms：最坏情况下「切行 + 可读」
         # 约 0.3s，和 QQ 音乐歌词页的换行观感接近；再短会显得生硬。
-        self._line_anim.setDuration(200)
+        self._line_anim.setDuration(self.theme_manager.duration("m_base"))
         self._line_anim.setStartValue(0.0)
         self._line_anim.setEndValue(1.0)
         self._line_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._line_anim.valueChanged.connect(self._on_line_anim)
 
         self._size_anim = QPropertyAnimation(self, b"size", self)
-        self._size_anim.setDuration(300)
+        self._size_anim.setDuration(self.theme_manager.duration("m_slow"))
         self._size_anim.setEasingCurve(QEasingCurve.OutCubic)
 
         self._drag_offset = None
@@ -1003,7 +993,7 @@ class LyricOverlay(QWidget):
         self._hovered = False       # 鼠标是否悬停（悬停时窗口底部为控制条预留一行）
         self._layout_size = (0.0, 0.0)   # 上一次 _relayout 算出的内容尺寸（内容几何真相）
         self._ctrl_anim = QVariantAnimation(self)
-        self._ctrl_anim.setDuration(160)
+        self._ctrl_anim.setDuration(self.theme_manager.duration("m_fast"))
         self._ctrl_anim.valueChanged.connect(self._on_ctrl_anim)
         self._ctrl_setting_up = False   # _animate_ctrl 装弹期间抑制启动脉冲
 
@@ -1013,7 +1003,7 @@ class LyricOverlay(QWidget):
         self._gap_key = None                # 长空档淡化的缓存键：(行号, id(lines))
         self._gap_from = None               # 从第几秒开始淡（None = 本行不属于长空档）
         self._pause_anim = QPropertyAnimation(self, b"windowOpacity", self)
-        self._pause_anim.setDuration(260)
+        self._pause_anim.setDuration(self.theme_manager.duration("m_slow"))
         self._pause_anim.setEasingCurve(QEasingCurve.InOutCubic)
 
         self.hotkeys = GlobalHotkeys(self)

@@ -21,6 +21,8 @@ import zlib
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
+import ui_theme
+
 from app.cache import prune_cache
 from app.env import BROWSER_UA, CACHE_DIR, CFG_DIR, log
 
@@ -2138,8 +2140,8 @@ def fetch_lyrics(title: str, artist: str, prefer_netease: bool = False,
 # 封面取色
 # ======================================================================
 
-DEFAULT_ACCENT1 = QColor("#7dd3fc")
-DEFAULT_ACCENT2 = QColor("#c4b5fd")
+DEFAULT_ACCENT1 = QColor(ui_theme.DEFAULT_ACCENT1)
+DEFAULT_ACCENT2 = QColor(ui_theme.DEFAULT_ACCENT2)
 
 
 def extract_accent(pix):

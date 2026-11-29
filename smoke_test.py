@@ -2262,17 +2262,17 @@ def font_download_security():
         if not cond:
             fails.append(why)
 
-    real = L.urllib.request.urlopen
+    real = F.urllib.request.urlopen
 
     def run(entry, by_prefix, udir):
         fh, _ = _fake_http_factory(by_prefix)
-        L.urllib.request.urlopen = fh
+        F.urllib.request.urlopen = fh
         prev = F.USER_FONT_DIR
         F.USER_FONT_DIR = udir
         try:
             return L.download_font(entry)
         finally:
-            L.urllib.request.urlopen = real
+            F.urllib.request.urlopen = real
             F.USER_FONT_DIR = prev
 
     # 1) 白名单判定
@@ -2365,7 +2365,7 @@ def font_download_security():
 
     # 5) 钉死的 sha256 不符 → 拒绝、绝不加载来历不明文件
     d4 = _tf.mkdtemp(prefix="ds_fsec4_")
-    L.urllib.request.urlopen = _fake_http_factory({
+    F.urllib.request.urlopen = _fake_http_factory({
         "https://cdn.jsdelivr.net/gh/x/A.ttf": b"TAMPERED-CONTENT",
     })[0]
     prev4 = F.USER_FONT_DIR
@@ -2379,7 +2379,7 @@ def font_download_security():
         except RuntimeError as ex:
             ck("sha256" in str(ex), "哈希不符应被拒绝: " + str(ex))
     finally:
-        L.urllib.request.urlopen = real
+        F.urllib.request.urlopen = real
         F.USER_FONT_DIR = prev4
         import shutil as _sh
         _sh.rmtree(d4, ignore_errors=True)
@@ -2622,7 +2622,7 @@ print("[29] 菜单 / 弹层皮肤：右键菜单、托盘菜单、下拉弹层�
 def popup_skin():
     from PySide6.QtWidgets import QMenu, QComboBox, QMessageBox
 
-    DARK = "#15181f"
+    DARK = L.ui_theme.MENU_BG
     theme = ov._current_theme()
     # 菜单/弹层现在跟随主题（浅色外观下就该是浅底），所以判据改成
     # 「底色等于当前主题的 raised 面」，而不是写死某个深色十六进制。

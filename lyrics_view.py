@@ -35,19 +35,19 @@ import ui_glass
 import ui_theme
 
 
-INK = "#1c2026"
-INK_SOFT = "#6e716f"
-PAPER = "#faf8f3"
-PAPER_DEEP = "#f2ede4"
-VERMILION = "#C2410C"
-STAGE = "#080a0f"
-STAGE_SOFT = "#151820"
+INK = ui_theme.VIEW_INK
+INK_SOFT = ui_theme.VIEW_INK_SOFT
+PAPER = ui_theme.VIEW_PAPER
+PAPER_DEEP = ui_theme.VIEW_PAPER_DEEP
+VERMILION = ui_theme.VIEW_VERMILION
+STAGE = ui_theme.VIEW_STAGE
+STAGE_SOFT = ui_theme.VIEW_STAGE_SOFT
 LINE = "rgba(24,28,34,18)"
 
 _UI_FONT_FAMILY_CACHE = None
 
 
-def _tc(value, fallback="#888888"):
+def _tc(value, fallback=ui_theme.VIEW_TEXT_FALLBACK):
     """主题令牌是 CSS 字符串（rgba(...)），QColor("rgba(...)") 会静默解析成
     纯黑（alpha=255）——浅色界面上那些「黑印」就是这么来的。绘制取色统一
     走这里，交给能解析 rgba 的解析器。"""
@@ -400,8 +400,8 @@ class NavButton(QPushButton):
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self._icon_kind = icon_kind
-        self._icon_color = "#b9c0cd"
-        self._icon_color_checked = "#ffffff"
+        self._icon_color = ui_theme.VIEW_ICON_MUTED
+        self._icon_color_checked = ui_theme.VIEW_WHITE
         self._update_icon()
         self.setIconSize(QSize(18, 18))
         self.setMinimumHeight(40)
@@ -517,7 +517,7 @@ class TitleBar(QWidget):
         return b
 
     def _quick_color(self) -> str:
-        return self._theme.text_secondary if self._theme is not None else "#4F4B44"
+        return self._theme.text_secondary if self._theme is not None else ui_theme.VIEW_TEXT_DARK
 
     def _apply_app_icon(self):
         """把应用自己的品牌图标（icon.png）放进左上角的小方块。
@@ -727,7 +727,7 @@ class StageBackdrop(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.accent = QColor("#ff7a4d")
+        self.accent = QColor(ui_theme.VIEW_ACCENT_WARM)
         self.cover = None
         self._base = QColor(STAGE)
         self._scrim = QColor(7, 9, 12)
@@ -851,7 +851,7 @@ class LyricsCanvas(QWidget):
         self.trans = {}
         self.cur_idx = -1
         self.pos = 0.0
-        self.accent = QColor("#ff7a4d")
+        self.accent = QColor(ui_theme.VIEW_ACCENT_WARM)
         self.cover = None
         self.playing = False
         self.song = {}
@@ -886,7 +886,7 @@ class LyricsCanvas(QWidget):
         self._content_rect = None
         self._immersive = False
         self._dark = True
-        self._bg = QColor("#14171e")
+        self._bg = QColor(ui_theme.VIEW_STAGE_BG)
         self._text = QColor(238, 239, 242)
         self._text2 = QColor(215, 218, 224)
         # 滚动动画的专用时钟：只在有动画时跑（settled 就停表），与主窗口的
@@ -1038,7 +1038,7 @@ class LyricsCanvas(QWidget):
     def _readable_accent(self, color: QColor) -> QColor:
         """Cover-derived accent must stay legible on the light stage.
 
-        A pastel album cover can hand us #EF704D, which only reaches 2.6:1 on
+        A pastel album cover can hand us a salmon accent, which only reaches 2.6:1 on
         the pale pink wash — the karaoke line then reads as a ghost. Dark
         appearances keep the raw colour because a bright accent on near-black
         is already above 6:1.
@@ -1057,10 +1057,10 @@ class LyricsCanvas(QWidget):
                     int(round(base.blue() * (1 - t) + 255 * t)))
                 if ui_theme.contrast_ratio(mix, self._bg) >= 4.5:
                     return mix
-            return QColor("#FFFFFF")
+            return QColor(ui_theme.VIEW_WHITE)
         # 浅色不要直接把封面色一路混黑（会变成脏棕色），而是朝主题的
         # 深主色收，保住色相，够 4.5:1 就停。
-        target = QColor(getattr(self, "_accent_text", "#A93618"))
+        target = QColor(getattr(self, "_accent_text", ui_theme.VIEW_ACCENT_TEXT_FALLBACK))
         # 先从 45% 起混，别让封面色一路原样压到 4.5:1 才变成暗棕。
         for step in range(5, 13):
             t = step / 12.0
@@ -1426,8 +1426,8 @@ class CoverArt(QWidget):
         super().__init__(parent)
         self._size = size
         self.pix = None
-        self._placeholder_top = QColor("#2c3038")
-        self._placeholder_bottom = QColor("#171a20")
+        self._placeholder_top = QColor(ui_theme.VIEW_PLACEHOLDER_TOP)
+        self._placeholder_bottom = QColor(ui_theme.VIEW_PLACEHOLDER_BOTTOM)
         self._placeholder_icon = QColor(255, 255, 255, 150)
         self._ring = QColor(255, 255, 255, 28)
         self.setFixedSize(size, size)
@@ -1614,12 +1614,12 @@ class NowStage(QWidget):
     def _icon_color(self) -> str:
         if self._theme is not None:
             return self._theme.text
-        return "#ffffff"
+        return ui_theme.VIEW_WHITE
 
     def _on_accent_color(self) -> str:
         if self._theme is not None:
             return self._theme.on_accent
-        return "#ffffff"
+        return ui_theme.VIEW_WHITE
 
     def _refresh_toggle_icon(self):
         color = self._on_accent_color()
@@ -1840,7 +1840,7 @@ class MiniSparkline(QWidget):
         self.labels = [""] * 7
         self._line = QColor(VERMILION)
         self._dot = QColor(VERMILION)
-        self._dot_ring = QColor("#fffaf3")
+        self._dot_ring = QColor(ui_theme.VIEW_DOT_RING)
         self._label = QColor(255, 255, 255, 158)
         self._label_px = 12
         self.setMinimumHeight(170)
@@ -2292,8 +2292,8 @@ class _EmptyGlyph(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedSize(76, 76)
-        self._line = QColor("#8A8A8F")
-        self._ink = QColor("#625D55")
+        self._line = QColor(ui_theme.VIEW_SPARK_LINE)
+        self._ink = QColor(ui_theme.VIEW_SPARK_INK)
 
     def set_theme(self, theme):
         self._line = _tc(theme.border_strong)
@@ -2331,9 +2331,9 @@ class _RankList(QWidget):
         self._tr = tr
         self._show_artist = bool(show_artist)
         self._rows = []
-        self._text = QColor("#F3F0E9")
-        self._muted = QColor("#A6A6AB")
-        self._secondary = QColor("#B0ADA5")
+        self._text = QColor(ui_theme.VIEW_STAGE_TEXT)
+        self._muted = QColor(ui_theme.VIEW_STAGE_MUTED)
+        self._secondary = QColor(ui_theme.VIEW_STAGE_SECONDARY)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMinimumHeight(self.ROW_H)
 
@@ -2673,7 +2673,7 @@ class HistoryRow(QWidget):
         self.action = QPushButton()
         self.action.setObjectName("historyAction")
         self.action.setFixedSize(28, 28)
-        self.action.setIcon(_icon("play", "#ffffff", 14))
+        self.action.setIcon(_icon("play", ui_theme.VIEW_WHITE, 14))
         self.action.setIconSize(QSize(14, 14))
         self.action.setVisible(False)
         self.action.clicked.connect(self._request_playback)
@@ -2753,7 +2753,7 @@ class HistoryRow(QWidget):
         if current:
             self.action.setIcon(_icon(
                 "pause" if playback.get("playing") else "play",
-                "#ffffff", 14))
+                ui_theme.VIEW_WHITE, 14))
             self.action.setToolTip(self._tr("播放 / 暂停"))
             self.action.setAccessibleName(self._tr("播放 / 暂停"))
             self.setToolTip("%s · %s" % (self.title.text(), self.artist.text()))

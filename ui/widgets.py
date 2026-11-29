@@ -16,10 +16,14 @@ from PySide6.QtWidgets import (
     QSizePolicy, QSlider, QWidget,
 )
 
+import ui_theme
 from i18n import _tr
 from lyrics import DEFAULT_ACCENT1
-from ui_theme import OVERLAY_COLOR_THEMES as COLOR_THEMES
-from ui_theme import OVERLAY_COLOR_THEME_MAP as COLOR_THEME_MAP
+from ui_theme import (
+    OVERLAY_COLOR_THEMES as COLOR_THEMES,
+    OVERLAY_COLOR_THEME_MAP as COLOR_THEME_MAP,
+    SWATCH_CHECK_RING as UI_SWATCH_CHECK_RING,
+)
 
 
 class _FocusRingByKeyboard:
@@ -67,7 +71,7 @@ class Switch(_FocusRingByKeyboard, QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover, True)
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(150)
+        self._anim.setDuration(ui_theme.THEMES["ink"]["dark"].m_fast)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._anim.valueChanged.connect(self._set_knob)
 
@@ -212,7 +216,7 @@ class Segmented(_FocusRingByKeyboard, QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._idx_anim = QVariantAnimation(self)
-        self._idx_anim.setDuration(160)
+        self._idx_anim.setDuration(ui_theme.THEMES["ink"]["dark"].m_base)
         self._idx_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._idx = float(self._index_of(self._cur))
         self._hover_i = -1
@@ -502,7 +506,7 @@ class ThemeSwatches(QWidget):
                 p.setPen(ring)
                 p.drawRoundedRect(r, self.RADIUS + 2.5, self.RADIUS + 2.5)
             elif self._mode == "fixed" and self._cur == COLOR_THEMES[i][0]:
-                ring = QPen(QColor("#f2f6fc"), 2)
+                ring = QPen(QColor(UI_SWATCH_CHECK_RING), 2)
                 r = QRectF(x - 2.5, y - 2.5, self.CHIP_W + 5, self.CHIP_H + 5)
                 p.setPen(ring)
                 p.drawRoundedRect(r, self.RADIUS + 2.5, self.RADIUS + 2.5)

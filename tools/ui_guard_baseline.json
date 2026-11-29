@@ -42,249 +42,208 @@
     },
     {
       "file": "lyrics_overlay.py",
-      "lines": 4947,
+      "lines": 4937,
       "classes": 2,
       "functions": 37,
-      "hex_literals": [
-        {
-          "line": 267,
-          "value": "#272e3b"
-        },
-        {
-          "line": 268,
-          "value": "#1d222c"
-        },
-        {
-          "line": 269,
-          "value": "#161a22"
-        },
-        {
-          "line": 270,
-          "value": "#2b313e"
-        },
-        {
-          "line": 271,
-          "value": "#20242e"
-        },
-        {
-          "line": 275,
-          "value": "#070910"
-        },
-        {
-          "line": 229,
-          "value": "#1DB954"
-        }
-      ],
+      "hex_literals": [],
       "qcolor_literals": [
         {
-          "line": 229
+          "line": 778
         },
         {
-          "line": 788
+          "line": 762
         },
         {
-          "line": 772
+          "line": 3258
         },
         {
-          "line": 3268
+          "line": 3049
         },
         {
-          "line": 3059
+          "line": 3050
         },
         {
-          "line": 3060
+          "line": 3243
         },
         {
-          "line": 3253
+          "line": 3244
         },
         {
-          "line": 3254
+          "line": 3245
         },
         {
-          "line": 3255
+          "line": 3267
         },
         {
-          "line": 3277
+          "line": 3271
         },
         {
-          "line": 3281
+          "line": 3622
+        },
+        {
+          "line": 3623
+        },
+        {
+          "line": 3624
+        },
+        {
+          "line": 3625
+        },
+        {
+          "line": 3629
+        },
+        {
+          "line": 3630
+        },
+        {
+          "line": 3631
         },
         {
           "line": 3632
         },
         {
-          "line": 3633
+          "line": 3654
         },
         {
-          "line": 3634
+          "line": 3758
         },
         {
-          "line": 3635
+          "line": 3846
         },
         {
-          "line": 3639
+          "line": 3847
         },
         {
-          "line": 3640
+          "line": 3888
         },
         {
-          "line": 3641
+          "line": 3982
         },
         {
-          "line": 3642
+          "line": 3996
         },
         {
-          "line": 3664
+          "line": 3997
         },
         {
-          "line": 3768
+          "line": 3998
         },
         {
-          "line": 3856
+          "line": 3999
         },
         {
-          "line": 3857
+          "line": 4000
         },
         {
-          "line": 3898
+          "line": 4027
         },
         {
-          "line": 3992
+          "line": 4047
         },
         {
-          "line": 4006
+          "line": 4048
         },
         {
-          "line": 4007
+          "line": 4087
         },
         {
-          "line": 4008
+          "line": 4223
         },
         {
-          "line": 4009
-        },
-        {
-          "line": 4010
-        },
-        {
-          "line": 4037
-        },
-        {
-          "line": 4057
-        },
-        {
-          "line": 4058
-        },
-        {
-          "line": 4097
-        },
-        {
-          "line": 4233
-        },
-        {
-          "line": 4252
-        },
-        {
-          "line": 4329
-        },
-        {
-          "line": 4333
-        },
-        {
-          "line": 1168
-        },
-        {
-          "line": 3257
-        },
-        {
-          "line": 3734
-        },
-        {
-          "line": 3815
-        },
-        {
-          "line": 3818
-        },
-        {
-          "line": 3820
-        },
-        {
-          "line": 3841
-        },
-        {
-          "line": 3859
-        },
-        {
-          "line": 3863
-        },
-        {
-          "line": 3917
-        },
-        {
-          "line": 3995
-        },
-        {
-          "line": 4041
-        },
-        {
-          "line": 4044
-        },
-        {
-          "line": 4060
-        },
-        {
-          "line": 4064
-        },
-        {
-          "line": 4118
-        },
-        {
-          "line": 4272
-        },
-        {
-          "line": 4274
-        },
-        {
-          "line": 4314
-        },
-        {
-          "line": 4316
-        },
-        {
-          "line": 4325
-        },
-        {
-          "line": 4825
-        },
-        {
-          "line": 1172
-        },
-        {
-          "line": 1176
-        },
-        {
-          "line": 3265
-        },
-        {
-          "line": 3839
-        },
-        {
-          "line": 3842
+          "line": 4242
         },
         {
           "line": 4319
-        }
-      ],
-      "network_imports": [
-        {
-          "line": 34,
-          "module": "urllib.parse"
         },
         {
-          "line": 35,
-          "module": "urllib.request"
+          "line": 4323
+        },
+        {
+          "line": 1158
+        },
+        {
+          "line": 3247
+        },
+        {
+          "line": 3724
+        },
+        {
+          "line": 3805
+        },
+        {
+          "line": 3808
+        },
+        {
+          "line": 3810
+        },
+        {
+          "line": 3831
+        },
+        {
+          "line": 3849
+        },
+        {
+          "line": 3853
+        },
+        {
+          "line": 3907
+        },
+        {
+          "line": 3985
+        },
+        {
+          "line": 4031
+        },
+        {
+          "line": 4034
+        },
+        {
+          "line": 4050
+        },
+        {
+          "line": 4054
+        },
+        {
+          "line": 4108
+        },
+        {
+          "line": 4262
+        },
+        {
+          "line": 4264
+        },
+        {
+          "line": 4304
+        },
+        {
+          "line": 4306
+        },
+        {
+          "line": 4315
+        },
+        {
+          "line": 4815
+        },
+        {
+          "line": 1162
+        },
+        {
+          "line": 1166
+        },
+        {
+          "line": 3255
+        },
+        {
+          "line": 3829
+        },
+        {
+          "line": 3832
+        },
+        {
+          "line": 4309
         }
       ],
+      "network_imports": [],
       "oversize": false
     },
     {
@@ -292,139 +251,13 @@
       "lines": 3912,
       "classes": 23,
       "functions": 14,
-      "hex_literals": [
-        {
-          "line": 38,
-          "value": "#1c2026"
-        },
-        {
-          "line": 39,
-          "value": "#6e716f"
-        },
-        {
-          "line": 40,
-          "value": "#faf8f3"
-        },
-        {
-          "line": 41,
-          "value": "#f2ede4"
-        },
-        {
-          "line": 42,
-          "value": "#C2410C"
-        },
-        {
-          "line": 43,
-          "value": "#080a0f"
-        },
-        {
-          "line": 44,
-          "value": "#151820"
-        },
-        {
-          "line": 50,
-          "value": "#888888"
-        },
-        {
-          "line": 403,
-          "value": "#b9c0cd"
-        },
-        {
-          "line": 404,
-          "value": "#ffffff"
-        },
-        {
-          "line": 1039,
-          "value": "#EF704D"
-        },
-        {
-          "line": 1617,
-          "value": "#ffffff"
-        },
-        {
-          "line": 1622,
-          "value": "#ffffff"
-        },
-        {
-          "line": 520,
-          "value": "#4F4B44"
-        },
-        {
-          "line": 730,
-          "value": "#ff7a4d"
-        },
-        {
-          "line": 854,
-          "value": "#ff7a4d"
-        },
-        {
-          "line": 889,
-          "value": "#14171e"
-        },
-        {
-          "line": 1429,
-          "value": "#2c3038"
-        },
-        {
-          "line": 1430,
-          "value": "#171a20"
-        },
-        {
-          "line": 1843,
-          "value": "#fffaf3"
-        },
-        {
-          "line": 2295,
-          "value": "#8A8A8F"
-        },
-        {
-          "line": 2296,
-          "value": "#625D55"
-        },
-        {
-          "line": 2334,
-          "value": "#F3F0E9"
-        },
-        {
-          "line": 2335,
-          "value": "#A6A6AB"
-        },
-        {
-          "line": 2336,
-          "value": "#B0ADA5"
-        },
-        {
-          "line": 1060,
-          "value": "#FFFFFF"
-        },
-        {
-          "line": 1063,
-          "value": "#A93618"
-        },
-        {
-          "line": 2676,
-          "value": "#ffffff"
-        },
-        {
-          "line": 2756,
-          "value": "#ffffff"
-        }
-      ],
+      "hex_literals": [],
       "qcolor_literals": [
         {
           "line": 429
         },
         {
-          "line": 730
-        },
-        {
           "line": 733
-        },
-        {
-          "line": 854
-        },
-        {
-          "line": 889
         },
         {
           "line": 890
@@ -433,40 +266,13 @@
           "line": 891
         },
         {
-          "line": 1429
-        },
-        {
-          "line": 1430
-        },
-        {
           "line": 1431
         },
         {
           "line": 1432
         },
         {
-          "line": 1843
-        },
-        {
           "line": 1844
-        },
-        {
-          "line": 2295
-        },
-        {
-          "line": 2296
-        },
-        {
-          "line": 2334
-        },
-        {
-          "line": 2335
-        },
-        {
-          "line": 2336
-        },
-        {
-          "line": 1060
         },
         {
           "line": 1099
@@ -575,7 +381,7 @@
     },
     {
       "file": "ui_theme.py",
-      "lines": 872,
+      "lines": 907,
       "classes": 2,
       "functions": 9,
       "hex_literals": [],
@@ -700,87 +506,34 @@
     },
     {
       "file": "ui/chrome.py",
-      "lines": 541,
+      "lines": 550,
       "classes": 0,
       "functions": 21,
-      "hex_literals": [
-        {
-          "line": 202,
-          "value": "#15181f"
-        },
-        {
-          "line": 202,
-          "value": "#dfe4ee"
-        },
-        {
-          "line": 202,
-          "value": "#10131a"
-        },
-        {
-          "line": 202,
-          "value": "#6f7787"
-        },
-        {
-          "line": 318,
-          "value": "#9aa3b5"
-        },
-        {
-          "line": 332,
-          "value": "#ffffff"
-        },
-        {
-          "line": 440,
-          "value": "#15181f"
-        },
-        {
-          "line": 440,
-          "value": "#dfe4ee"
-        },
-        {
-          "line": 440,
-          "value": "#98a0b2"
-        },
-        {
-          "line": 440,
-          "value": "#dfe4ee"
-        },
-        {
-          "line": 440,
-          "value": "#ffffff"
-        },
-        {
-          "line": 440,
-          "value": "#10131a"
-        },
-        {
-          "line": 440,
-          "value": "#ffffff"
-        }
-      ],
+      "hex_literals": [],
       "qcolor_literals": [
         {
-          "line": 485
+          "line": 494
         },
         {
-          "line": 258
+          "line": 262
         },
         {
-          "line": 259
+          "line": 263
         },
         {
-          "line": 469
+          "line": 478
         },
         {
           "line": 50
         },
         {
-          "line": 228
+          "line": 232
         },
         {
-          "line": 243
+          "line": 247
         },
         {
-          "line": 289
+          "line": 293
         }
       ],
       "network_imports": [],
@@ -814,51 +567,25 @@
     },
     {
       "file": "ui/widgets.py",
-      "lines": 549,
+      "lines": 553,
       "classes": 5,
       "functions": 1,
-      "hex_literals": [
-        {
-          "line": 505,
-          "value": "#f2f6fc"
-        }
-      ],
+      "hex_literals": [],
       "qcolor_literals": [
         {
-          "line": 136
+          "line": 140
         },
         {
-          "line": 161
+          "line": 165
         },
         {
-          "line": 163
-        },
-        {
-          "line": 339
-        },
-        {
-          "line": 340
-        },
-        {
-          "line": 341
-        },
-        {
-          "line": 342
+          "line": 167
         },
         {
           "line": 343
         },
         {
-          "line": 360
-        },
-        {
-          "line": 138
-        },
-        {
-          "line": 153
-        },
-        {
-          "line": 164
+          "line": 344
         },
         {
           "line": 345
@@ -870,34 +597,52 @@
           "line": 347
         },
         {
-          "line": 348
+          "line": 364
+        },
+        {
+          "line": 142
+        },
+        {
+          "line": 157
+        },
+        {
+          "line": 168
         },
         {
           "line": 349
         },
         {
-          "line": 487
+          "line": 350
         },
         {
-          "line": 488
+          "line": 351
         },
         {
-          "line": 141
+          "line": 352
         },
         {
-          "line": 346
+          "line": 353
         },
         {
           "line": 491
         },
         {
-          "line": 496
+          "line": 492
+        },
+        {
+          "line": 145
+        },
+        {
+          "line": 350
+        },
+        {
+          "line": 495
         },
         {
           "line": 500
         },
         {
-          "line": 505
+          "line": 504
         }
       ],
       "network_imports": [],
@@ -935,27 +680,11 @@
     },
     {
       "file": "lyrics/fetch.py",
-      "lines": 2188,
+      "lines": 2190,
       "classes": 0,
       "functions": 72,
-      "hex_literals": [
-        {
-          "line": 2141,
-          "value": "#7dd3fc"
-        },
-        {
-          "line": 2142,
-          "value": "#c4b5fd"
-        }
-      ],
-      "qcolor_literals": [
-        {
-          "line": 2141
-        },
-        {
-          "line": 2142
-        }
-      ],
+      "hex_literals": [],
+      "qcolor_literals": [],
       "network_imports": [
         {
           "line": 17,
@@ -1019,12 +748,12 @@
     }
   ],
   "totals": {
-    "lines": 20557,
+    "lines": 20597,
     "classes": 53,
     "functions": 269,
-    "hex_literals": 52,
-    "qcolor_literals": 155,
-    "network_imports": 9,
+    "hex_literals": 0,
+    "qcolor_literals": 139,
+    "network_imports": 7,
     "files": 29,
     "oversize": []
   }

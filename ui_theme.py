@@ -12,8 +12,8 @@ from PySide6.QtGui import QColor, QGuiApplication
 
 
 APPEARANCES = ("system", "dark", "light")
-RELEASED_THEME_IDS = ("ink", "celadon")
-EXPERIMENTAL_THEME_IDS = ("amber",)
+RELEASED_THEME_IDS = ("ink", "celadon", "amber")
+EXPERIMENTAL_THEME_IDS = ()
 
 
 @dataclass(frozen=True)
@@ -290,6 +290,41 @@ UI_EDGE_HI = "rgba(255,255,255,46)"     # 上边缘描边（接光）
 UI_EDGE_LO = "rgba(0,0,0,96)"           # 下边缘描边（落影）
 UI_EDGE_MID = "rgba(255,255,255,24)"    # 左右描边（中性）
 UI_GROOVE = "#070910"          # 凹槽（滑块轨道 / 分段轨道）打底色
+
+# 舞台/视图遗留固定色（历史上直接写在各视图里，现收口到主题模块）
+VIEW_INK = "#1c2026"
+VIEW_INK_SOFT = "#6e716f"
+VIEW_PAPER = "#faf8f3"
+VIEW_PAPER_DEEP = "#f2ede4"
+VIEW_VERMILION = "#C2410C"
+VIEW_STAGE = "#080a0f"
+VIEW_STAGE_SOFT = "#151820"
+VIEW_TEXT_FALLBACK = "#888888"
+VIEW_ICON_MUTED = "#b9c0cd"
+VIEW_TEXT_DARK = "#4F4B44"
+VIEW_ACCENT_WARM = "#ff7a4d"
+VIEW_STAGE_BG = "#14171e"
+VIEW_PLACEHOLDER_TOP = "#2c3038"
+VIEW_PLACEHOLDER_BOTTOM = "#171a20"
+VIEW_WHITE = "#ffffff"
+VIEW_ACCENT_TEXT_FALLBACK = "#A93618"
+VIEW_DOT_RING = "#fffaf3"
+VIEW_SPARK_LINE = "#8A8A8F"
+VIEW_SPARK_INK = "#625D55"
+VIEW_STAGE_TEXT = "#F3F0E9"
+VIEW_STAGE_MUTED = "#A6A6AB"
+VIEW_STAGE_SECONDARY = "#B0ADA5"
+DEFAULT_ACCENT1 = "#7dd3fc"
+DEFAULT_ACCENT2 = "#c4b5fd"
+SPOTIFY_GREEN = "#1DB954"
+SWATCH_CHECK_RING = "#f2f6fc"
+MENU_BG = "#15181f"
+MENU_TEXT = "#dfe4ee"
+MENU_ON_ACCENT = "#10131a"
+MENU_DISABLED = "#6f7787"
+DRAW_ICON_MUTED = "#9aa3b5"
+DRAW_ICON_WHITE = "#ffffff"
+MSGBOX_HINT = "#98a0b2"
 
 # 悬浮条固定配色主题（封面取色之外的固定色板）
 OVERLAY_COLOR_THEMES = (
