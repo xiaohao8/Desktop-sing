@@ -1178,6 +1178,14 @@ class LyricsCanvas(QWidget):
         if font_family and font_family != self._font_family:
             self._font_family = font_family
             self._font_cache.clear()
+        # 兜底：即使跟随恢复定时器没赶上（例如主窗口刚从后台恢复），
+        # 只要停手超过阈值，下一次播放心跳就重新贴回当前句。
+        if (not self._follow and self._last_input_t
+                and time.monotonic() - self._last_input_t
+                >= self.SCROLL_RETURN_DELAY):
+            self._follow = True
+            self._focus_vel = 0.0
+            self._follow_timer.stop()
         # 跟随模式：锚点跟着当前行走。**用弹簧追**，不要直接赋值 ——
         # 直接赋值会让整块歌词在换行瞬间硬跳一格（原来就是这样）。
         if self._follow:
