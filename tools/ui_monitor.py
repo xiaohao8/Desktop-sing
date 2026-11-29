@@ -120,40 +120,53 @@ def write_probe_config():
         }, f, ensure_ascii=False, indent=2)
 
 
-def log_errors():
-    path = os.path.join(CFG, "desktop-lyrics.log")
+def log_errors(cfg_dir=None, offset=0):
+    path = os.path.join(cfg_dir or CFG, "desktop-lyrics.log")
     if not os.path.exists(path):
-        return []
+        return [], 0
+    size = os.path.getsize(path)
+    if size < offset:
+        offset = 0
     errors = []
     with open(path, encoding="utf-8", errors="replace") as f:
+        f.seek(offset)
         for line in f:
             low = line.lower()
             if "traceback" in low or "fatal" in low or " error" in low:
                 errors.append(line.strip())
-    return errors[-10:]
+    return errors[-10:], size
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--duration", type=float, default=30.0)
     parser.add_argument("--interval", type=float, default=1.0)
+    parser.add_argument("--attach", action="store_true",
+                        help="监测已在运行的应用，不启动/不关闭它")
     args = parser.parse_args()
 
-    write_probe_config()
+    if not args.attach:
+        write_probe_config()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     outdir = os.path.join(ROOT, "outputs", "_ui_monitor", stamp)
     os.makedirs(outdir, exist_ok=True)
 
-    env = dict(os.environ)
-    env["APPDATA"] = APPDATA
-    env.pop("QT_QPA_PLATFORM", None)
-    exe = PYTHONW if os.path.exists(PYTHONW) else sys.executable
-    proc = subprocess.Popen(
-        [exe, os.path.join(ROOT, "lyrics_overlay.py")],
-        cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    proc = None
+    if not args.attach:
+        env = dict(os.environ)
+        env["APPDATA"] = APPDATA
+        env.pop("QT_QPA_PLATFORM", None)
+        exe = PYTHONW if os.path.exists(PYTHONW) else sys.executable
+        proc = subprocess.Popen(
+            [exe, os.path.join(ROOT, "lyrics_overlay.py")],
+            cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    log_dir = (os.path.join(os.environ.get("APPDATA", APPDATA), "Desktop-sing")
+               if args.attach else CFG)
+    log_path = os.path.join(log_dir, "desktop-lyrics.log")
+    log_pos = os.path.getsize(log_path) if os.path.exists(log_path) else 0
 
     samples = []
     start = time.monotonic()
@@ -163,7 +176,9 @@ def main():
             time.sleep(args.interval)
             elapsed = round(time.monotonic() - start, 2)
             windows = find_lyric_windows()
-            record = {"elapsed": elapsed, "alive": proc.poll() is None,
+            record = {"elapsed": elapsed,
+                      "alive": (proc.poll() is None if proc is not None
+                                else bool(windows)),
                       "windows": windows}
             capture = {}
             for win in windows:
@@ -178,40 +193,45 @@ def main():
                         img.save(path)
                         screenshots += 1
             record["render"] = capture
-            record["log_errors"] = log_errors()
+            new_errors, log_pos = log_errors(log_dir, log_pos)
+            record["log_errors"] = new_errors
             samples.append(record)
             print("t=%5.1fs alive=%s windows=%d render=%s errors=%d"
                   % (elapsed, record["alive"], len(windows),
                      {k: v["distinct"] for k, v in capture.items()},
                      len(record["log_errors"])))
-            if proc.poll() is not None:
+            if proc is not None and proc.poll() is not None:
                 break
     finally:
-        if proc.poll() is None:
+        if proc is not None and proc.poll() is None:
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                            capture_output=True)
-        # 进程树兜底：只清理由本工具刚启动、窗口标题匹配的残留
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "Get-Process python*,pythonw* -ErrorAction SilentlyContinue | "
-             "Where-Object { $_.MainWindowTitle -like '*桌面歌词*' } | "
-             "Stop-Process -Force"],
-            capture_output=True)
+            # 进程树兜底：只清理由本工具刚启动、窗口标题匹配的残留
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "Get-Process python*,pythonw* -ErrorAction SilentlyContinue | "
+                 "Where-Object { $_.MainWindowTitle -like '*桌面歌词*' } | "
+                 "Stop-Process -Force"],
+                capture_output=True)
 
     final_windows = find_lyric_windows()
-    blank = any(any(not v["blank"] for v in r["render"].values()) is False
-                for r in samples if r["render"])
-    # 至少要有主播放器 + 桌面歌词条两个窗口；渲染不能是纯色空白
+    # 启动模式要求主播放器 + 桌面歌词条都出现；attach 模式应用可能主动隐藏歌词条，
+    # 只要求至少一个应用窗口可见。
     has_two = any(len(r["windows"]) >= 2 for r in samples)
+    has_one = any(len(r["windows"]) >= 1 for r in samples)
+    window_ok = has_two if not args.attach else has_one
     render_ok = all(not v["blank"] for r in samples
                     for v in r["render"].values()) if samples else False
     log_ok = all(not r["log_errors"] for r in samples)
     report = {
-        "ok": bool(samples) and has_two and render_ok and log_ok
-              and proc.poll() is not None,
+        "ok": bool(samples) and window_ok and render_ok and log_ok
+              and (proc is None or proc.poll() is not None),
+        "attach": args.attach,
+        "kept_running": bool(args.attach and final_windows),
         "duration": args.duration,
         "samples": len(samples),
         "has_main_and_overlay": has_two,
+        "window_requirement": "at_least_one" if args.attach else "main_and_overlay",
         "render_ok": render_ok,
         "log_ok": log_ok,
         "final_windows": final_windows,
