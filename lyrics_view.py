@@ -1300,7 +1300,9 @@ class LyricsCanvas(QWidget):
             text = str(self.lines[i][1] or "")
             if not text.strip():
                 continue
-            current = (i == self.cur_idx)
+            # 前奏期 cur_idx 还是 -1：第一句仍按当前行的大字号占位（未唱态），
+            # 与桌面歌词条一致，否则首句会先以普通行小字出现、开唱时突然放大。
+            current = (i == self.cur_idx) or (self.cur_idx < 0 and i == 0)
             if current:
                 self._paint_current(p, text, i, y, w)
             elif self._immersive:
