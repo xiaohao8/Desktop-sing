@@ -52,10 +52,11 @@ from PySide6.QtWidgets import (
 
 import listening_store
 import lyrics_view
+import media.watcher as _media_w
 import ui_glass
 import ui_theme
 
-from media import MediaManager, DataReader, _load_smtc  # noqa: F401
+from media import _load_smtc  # noqa: F401
 
 from app.env import (APP_DIR, APP_NAME, BROWSER_UA, CACHE_DIR, CFG_DIR,
                      CONFIG_PATH, _BOOT_TS, log)  # noqa: F401
@@ -2235,7 +2236,7 @@ class LyricOverlay(QWidget):
                 return
 
             async def run():
-                mgr = await asyncio.wait_for(MediaManager.request_async(), 20.0)
+                mgr = await asyncio.wait_for(_media_w.MediaManager.request_async(), 20.0)
                 session = mgr.get_current_session()
                 if session is None:
                     return
@@ -4715,7 +4716,7 @@ def _selftest() -> int:
                 raise RuntimeError("SMTC 绑定缺失（winsdk / winrt 未安装）")
             # 与采集线程同一铁律：WinRT await 一律 wait_for（2026-11-13 事故教训）。
             # 沙箱/坏驱动下不挂超时的话，--selftest 会永远卡死在这里。
-            mgr = await asyncio.wait_for(MediaManager.request_async(), 20.0)
+            mgr = await asyncio.wait_for(_media_w.MediaManager.request_async(), 20.0)
             sessions = mgr.get_sessions() or []
             names = []
             cur_dur = 0.0
