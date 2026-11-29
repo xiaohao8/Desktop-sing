@@ -1720,7 +1720,9 @@ class MediaWatcher(QObject):
                 size = int(stream.size)
                 if size <= 0 or size > 12 * 1024 * 1024:
                     return None
-                reader = DataReader(stream)
+                # DataReader 需要 IInputStream；直接传 IRandomAccessStream
+                # 在 QQ 音乐上会卡住，导致封面读不出来、回落到歌词站错封面。
+                reader = DataReader(stream.get_input_stream_at(0))
                 await asyncio.wait_for(reader.load_async(size), 6.0)
                 buf = bytearray(size)
                 reader.read_bytes(buf)  # winsdk: 传入数组就地填充

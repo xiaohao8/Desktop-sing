@@ -2570,7 +2570,8 @@ class LyricOverlay(QWidget):
             # cover_pix 填好；无条件下载就是白下一张几百 KB 的图，下完
             # _on_cover_ready 又会因 cover_pix is not None 丢弃 —— 纯浪费。
             # req_id 也一并校验：切歌后旧封面没必要再下。
-            if cover_url and self._req_id == req_id and self.cover_pix is None:
+            if (cover_url and self._req_id == req_id and self.cover_pix is None
+                    and singer_ok):
                 try:
                     self.cover_ready.emit(
                         (req_id, fetch_cover_image(cover_url, timeout=5)))
@@ -2628,7 +2629,7 @@ class LyricOverlay(QWidget):
         self._roma_map = self._build_roma_map()
         self._reset_line_state()
         self._spans_cache.clear()
-        if self.cover_pix is None and fallback_cover:
+        if self.cover_pix is None and fallback_cover and singer_ok:
             self._apply_cover_bytes(fallback_cover)
         self._relayout()
 
