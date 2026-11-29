@@ -331,6 +331,7 @@ _VERSION_RULES = (
     ("mix", r"dj(?![a-z])|rmx(?![a-z])|remix|混音版|mix版|加速版|变速版"),
     ("remaster", r"remaster|重制版?|hi-?res|高解析"),
     ("cover", r"(?<![a-z])cover(?![a-z])|翻唱"),
+    ("karaoke", r"karaoke|卡拉\s*ok|卡拉OK|K歌版?"),
 )
 
 
@@ -347,9 +348,14 @@ def _version_group(target_tags, cand_name) -> int:
     明确另一种标记（伴奏 / DJ / 翻唱）= 2。
     目标没带标记时不做区分（= 0），老行为不变。
     """
-    if not target_tags:
-        return 0
     ct = version_tags(cand_name)
+    if not target_tags:
+        # 目标没有版本标记时，明确是伴奏/翻唱/K歌的候选必须排到最后；
+        # Live/重制版次之，纯录音室版最优先。英文歌的 KRC 候选经常把
+        # Live/Karaoke 版顶到前面，时间轴天然对不上。
+        if ct & {"inst", "karaoke", "cover"}:
+            return 2
+        return 1 if ct else 0
     if not ct:
         return 1
     return 0 if (target_tags & ct) else 2
@@ -376,6 +382,10 @@ def version_fit(target_tags, target_dur, cand_name, cand_dur) -> int:
             s += 12                      # 版本标记完全对上
         elif not ct:
             s -= 25                      # 目标标了 Live，候选毫无标记：多半是录音室版
+    elif ct:
+        # 目标无版本标记时优先纯录音室版；K 歌/伴奏/翻唱直接重罚，
+        # Live/重制版降权。英文歌实测常因 KRC 逐字把 K 歌版顶上来。
+        s -= 60 if (ct & {"inst", "karaoke", "cover"}) else 15
     if (20.0 <= float(target_dur or 0) <= 14400.0
             and 20.0 <= float(cand_dur or 0) <= 14400.0):
         diff = abs(float(cand_dur) - float(target_dur))
@@ -1696,11 +1706,10 @@ def _match_candidates(cands, title_c, artist_c="", duration=0.0, vtags=None):
         """按版本分组挑：明显是另一种版本的（伴奏 / DJ / 翻唱）先出局。"""
         if not pool:
             return []
-        if vtags:
-            best_group = min(_version_group(vtags, it.get("name")) for it in pool)
-            if best_group < 2:
-                pool = [it for it in pool
-                        if _version_group(vtags, it.get("name")) <= best_group]
+        best_group = min(_version_group(vtags, it.get("name")) for it in pool)
+        if best_group < 2:
+            pool = [it for it in pool
+                    if _version_group(vtags, it.get("name")) <= best_group]
         return sorted(pool, key=rank, reverse=True)[:3]
 
     # 歌手确实对得上的先留着
