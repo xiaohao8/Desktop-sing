@@ -557,8 +557,9 @@ class SettingsPanel(QWidget):
         self.lang_combo.setCurrentIndex(_ci if _ci >= 0 else 0)
         self.lang_combo.currentIndexChanged.connect(
             lambda _i: ov.set_ui_lang(self.lang_combo.itemData(_i)))
-        l6.addWidget(make_row(_tr("语言"), self.lang_combo,
-                              hint=_tr("界面语言（立即生效）")))
+        if not self.embedded:
+            l6.addWidget(make_row(_tr("语言"), self.lang_combo,
+                                  hint=_tr("界面语言（立即生效）")))
         if STORE_MODE:
             # 商店版：注册表 Run 项在 MSIX 里是私有视图，系统看不到；
             # 自启交给 startupTask 扩展，开关在系统「启动」设置页里

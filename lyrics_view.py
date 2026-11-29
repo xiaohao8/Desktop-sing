@@ -23,8 +23,8 @@ from PySide6.QtGui import (
     QPainterPath, QPen, QPixmap, QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QFileDialog,
+    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QPushButton, QLineEdit, QFileDialog,
     QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
     QScrollArea, QSizeGrip, QSizePolicy, QSlider, QSpacerItem,
     QStackedWidget, QVBoxLayout,
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 import ui_glass
 import ui_theme
+from i18n import UI_LANG_LABELS, UI_LANGS
 from ui.chrome import make_media_icon
 
 
@@ -2033,17 +2034,15 @@ class MiniSparkline(QWidget):
         left, right, top, bottom = 14, 20, 24, 28
         maxv = max(1, max(self.values))
         n = max(1, len(self.values) - 1)
-        # 数据点太少（少于 2 天）时显示默认提示线，避免奇形怪状的折线
+        # 数据点太少（少于 2 天）时画一条落在数据高度的水平线，
+        # 别让孤点和提示线各画各的。
         if len(self.values) < 2:
+            y = top + (h - top - bottom) * (1.0 - self.values[0] / float(maxv))
             p.setPen(QPen(self._line, 2.0))
-            mid_y = top + (h - top - bottom) / 2.0
-            p.drawLine(int(left), int(mid_y), int(w - right), int(mid_y))
-            # 仍绘制两个圆点表示有数据
-            for i, v in enumerate(self.values):
-                y = top + (h - top - bottom) * (1.0 - v / float(maxv))
-                p.setPen(QPen(self._dot_ring, 2))
-                p.setBrush(self._dot)
-                p.drawEllipse(QRectF(left + i * (w - left - right) / max(1, len(self.values) - 1) - 4, y - 4, 8, 8))
+            p.drawLine(int(left), int(y), int(w - right), int(y))
+            p.setPen(QPen(self._dot_ring, 2))
+            p.setBrush(self._dot)
+            p.drawEllipse(QRectF(left - 4, y - 4, 8, 8))
             return
         pts = []
         for i, v in enumerate(self.values):
@@ -2198,6 +2197,20 @@ class AppearanceSection(QFrame):
             root.addWidget(b)
             self.swatch_buttons[theme_id] = b
 
+        self.lang_label = QLabel()
+        self.lang_label.setObjectName("rowlabel")
+        root.addWidget(self.lang_label)
+        self.lang_combo = QComboBox()
+        self.lang_combo.setMinimumWidth(108)
+        self.lang_combo.setFixedHeight(30)
+        for _code in UI_LANGS:
+            self.lang_combo.addItem(UI_LANG_LABELS[_code], _code)
+        _ci = self.lang_combo.findData(self.ov.cfg.get("ui_lang", "auto"))
+        self.lang_combo.setCurrentIndex(_ci if _ci >= 0 else 0)
+        self.lang_combo.currentIndexChanged.connect(
+            lambda _i: self.ov.set_ui_lang(self.lang_combo.itemData(_i)))
+        root.addWidget(self.lang_combo)
+
         root.addStretch(1)
 
         self.motion_label = QLabel()
@@ -2287,6 +2300,12 @@ class AppearanceSection(QFrame):
     def retranslate(self):
         tr = self._tr
         self.title.setText(tr("应用主题"))
+        self.lang_label.setText(tr("语言"))
+        if hasattr(self, "lang_combo"):
+            self.lang_combo.blockSignals(True)
+            _ci = self.lang_combo.findData(self.ov.cfg.get("ui_lang", "auto"))
+            self.lang_combo.setCurrentIndex(_ci if _ci >= 0 else 0)
+            self.lang_combo.blockSignals(False)
         self.hint.setText(tr("选择应用配色；跟随系统会随 Windows 深浅色切换"))
         for key, label in (("system", "跟随系统"), ("light", "浅色"),
                            ("dark", "深色")):
