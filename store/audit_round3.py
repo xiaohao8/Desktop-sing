@@ -442,7 +442,7 @@ for label, txt in (("关于窗口", about_txt), ("商品页描述", listing_txt)
               "%s%d" % (k, v[0]) for k, v in sorted(claims.items())))
 
 # P5.12 许可与隐私声明必须随包分发
-# Apache-2.0 第 4 条要求向接收者提供 NOTICE；内置 MiSans 要求保留许可说明。
+# Apache-2.0 第 4 条要求向接收者提供 NOTICE；内置字体要求保留许可说明。
 # 商店用户只拿到 .msix，看不到 GitHub 仓库 → 文件不进包就是实打实的许可违规。
 lp = os.path.join(ROOT, "LICENSE-THIRD-PARTY.txt")
 check("P5.12 存在随包许可文件 LICENSE-THIRD-PARTY.txt", os.path.exists(lp))
@@ -450,7 +450,8 @@ if os.path.exists(lp):
     lt = open(lp, encoding="utf-8").read()
     check("P5.12a 许可文件含 Apache-2.0 归属声明（Lyricify）",
           "Lyricify-Lyrics-Helper" in lt and "Apache License, Version 2.0" in lt)
-    check("P5.12b 许可文件含内置字体 MiSans 的说明", "MiSans" in lt)
+    check("P5.12b 许可文件含 Noto/钉钉字体说明",
+          "Noto Sans SC" in lt and "DingTalk" in lt)
     check("P5.12c 许可文件含 FluentFlyout 的「未使用源码」声明",
           "FluentFlyout" in lt and "没有使用" in lt)
 check("P5.12d 打包脚本把许可文件列入随包清单",

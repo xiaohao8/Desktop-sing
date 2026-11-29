@@ -35,7 +35,7 @@ with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
     # 这里不再重复写入，避免 zip 内同名冲突。
     #
     # ⚠️ LICENSE-THIRD-PARTY.txt 是**许可合规要求**，不能只在仓库里放一份：
-    #    Apache-2.0 第 4 条要求向接收者提供 NOTICE，内置 MiSans 也要求保留许可说明。
+    #    Apache-2.0 第 4 条要求向接收者提供 NOTICE，内置字体也要求保留许可说明。
     #    用户拿到的是 zip，看不到 GitHub 仓库，所以必须真的打进去。
     #
     # 文档中英各一份：商店是全球分发的，英文用户拿到 zip 后要能看到英文的隐私声明与使用说明。

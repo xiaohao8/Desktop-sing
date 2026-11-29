@@ -225,7 +225,7 @@ class Segmented(_FocusRingByKeyboard, QWidget):
         self._idx_anim.valueChanged.connect(self._set_idx)
 
     def _label_font(self) -> QFont:
-        f = QFont("Microsoft YaHei UI")
+        f = QFont("Noto Sans SC")
         f.setPixelSize(max(12, int(self._h * 0.42)))
         f.setBold(True)
         return f

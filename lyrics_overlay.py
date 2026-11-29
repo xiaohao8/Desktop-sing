@@ -475,10 +475,9 @@ def lanzou_mirror(ver: str) -> dict:
 
 # 精选适合听歌场景的字体（按本机安装情况过滤；覆盖中英文）
 CURATED_FONTS = [
-    "MiSans", "MiSans Semibold", "HarmonyOS Sans SC", "OPPO Sans",
-    "Alibaba PuHuiTi 3.0", "Alibaba PuHuiTi", "Source Han Sans CN",
-    "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI",
-    "Segoe UI", "Poppins", "Montserrat", "Nunito",
+    "Noto Sans SC", "DingTalk JinBuTi", "Alibaba PuHuiTi 3.0",
+    "Alibaba PuHuiTi", "Source Han Sans CN", "LXGW WenKai",
+    "Poppins", "Montserrat", "Nunito",
 ]
 
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -898,7 +897,7 @@ class LyricOverlay(QWidget):
         self.color_theme = self.cfg.get("color_theme", "mist")     # 固定主题 id（见 COLOR_THEMES）
         self.display_mode = self.cfg.get("display_mode", "desktop")  # desktop / topmost
         self.font_scale = float(self.cfg.get("font_scale", 1.0))     # 0.5 ~ 2.0
-        self.font_family = str(self.cfg.get("font_family", "") or "")  # 空 = 默认 MiSans/雅黑
+        self.font_family = str(self.cfg.get("font_family", "") or "")  # 空 = 默认 Noto Sans SC
         self.opacity = min(1.0, max(0.3, float(self.cfg.get("opacity", 1.0))))
         self.offset = min(OFFSET_LIMIT, max(-OFFSET_LIMIT,
                                           float(self.cfg.get("offset", 0.0))))  # 秒，正=歌词提前
@@ -4309,7 +4308,7 @@ class LyricOverlay(QWidget):
                                       self.accent2.blue(), 70))
             p.fillPath(path, QBrush(grad))
             p.setPen(QPen(QColor(255, 255, 255, 160)))
-            f = QFont("Segoe UI Symbol")
+            f = QFont("Noto Sans SC")
             f.setPixelSize(int(size * 0.42))
             p.setFont(f)
             p.drawText(QRectF(x, y, size, size), Qt.AlignCenter, "♪")

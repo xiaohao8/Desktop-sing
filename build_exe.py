@@ -25,14 +25,14 @@ Qt6 / PySide6 需要 PyInstaller 5+（本机系统 Python 自带的是 3.6，太
   · 默认内置 Noto Sans SC + 钉钉进步体（均为免费商用字体）。
 
 各项占用（单文件 exe 内部实际压缩后大小，用 _diag_exe_size.py 量的）：
-  winsdk/_winrt.pyd 10.6MB | Qt6Gui 3.75 | MiSans 5.18 | Qt6Widgets 2.81 | Qt6Core 2.63
+  winsdk/_winrt.pyd 10.6MB | Qt6Gui 3.75 | Noto Sans SC 17.8 + 钉钉 2.1 | Qt6Widgets 2.81 | Qt6Core 2.63
   QtWidgets.pyd 1.82 | python38 1.78 | QtGui.pyd 1.31 | libcrypto-1_1 1.24 | PYZ 1.55
 
 还能不能再小？（2026-09 实测结论，别再走弯路）
   · _winrt.pyd 10.6MB：winsdk 的投影是**单个**大 .pyd，少收子模块也省不掉它。
     换成 winrt-* 细分命名空间包能降到两三 MB，但那些包要求 Python ≥ 3.9，
     本机运行时就 3.8.6 —— 不升级 Python 就没得谈。
-  · MiSans 5.18MB：**不要做 GB2312 子集**。实测子集(6763 汉字)能把字体从 7.75MB
+  · Noto Sans SC（17.8MB）：可变字体，**不要做子集**，否则生僻字缺字。
     压到 1.65MB，但缺字时 Qt 不会回退到系统字体，而是**一个像素都不画** ——
     歌词里的生僻字（如「龘」）会直接凭空消失，比出豆腐块还糟。
     所以只有两个选项：整个带上（默认），或者 --no-font 整个不带。
@@ -414,7 +414,7 @@ def main() -> int:
             # fonts/ 目录只保留可打包的免费字体（Noto Sans SC / 钉钉进步体）；
             # Noto 是可变字体，文件名不含 Regular，必须整目录收录。
             keep = [f for f in sorted(os.listdir(fonts))
-                    if f.lower().endswith((".ttf", ".otf", ".ttc"))]
+                    if f.lower().endswith((".ttf", ".otf", ".ttc", ".txt"))]
             # 用系统临时目录：每次都是干净的新目录，免去 rmtree
             import tempfile
             tmp = tempfile.mkdtemp(prefix="dl_fonts_")

@@ -48,7 +48,7 @@ def _make_app_icon_drawn() -> QIcon:
     p.setPen(Qt.NoPen)
     p.drawRoundedRect(4, 4, 56, 56, 16, 16)
     p.setPen(QPen(QColor(20, 24, 32)))
-    f = QFont("Segoe UI Symbol")
+    f = QFont("Noto Sans SC")
     f.setPixelSize(34)
     f.setBold(True)
     p.setFont(f)
@@ -201,7 +201,7 @@ def menu_qss(accent: QColor, theme=None) -> str:
 
     qss = """
     QMenu { background: __MENU_BG__; color: __MENU_TEXT__;
-            font-family: "Microsoft YaHei UI"; font-size: 13px;
+            font-family: "Noto Sans SC"; font-size: 13px;
             border: 1px solid rgba(255,255,255,26); border-radius: 10px;
             padding: 6px; }
     QMenu::item { padding: 7px 30px 7px 26px; border-radius: 7px; }
@@ -443,7 +443,7 @@ def build_message_box(parent, title: str, text: str, informative: str = "",
     box.setIcon(QMessageBox.Warning if warning else QMessageBox.Information)
     box.setStyleSheet("""
     QMessageBox { background: __MENU_BG__; }
-    QMessageBox QLabel { color: __MENU_TEXT__; font-family: "Microsoft YaHei UI"; font-size: 13px; }
+    QMessageBox QLabel { color: __MENU_TEXT__; font-family: "Noto Sans SC"; font-size: 13px; }
     QMessageBox QLabel#qt_msgbox_informativelabel { color: __MSGBOX_HINT__; font-size: 12px; }
     QMessageBox QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                                          stop:0 rgba(255,255,255,16), stop:1 rgba(255,255,255,6));

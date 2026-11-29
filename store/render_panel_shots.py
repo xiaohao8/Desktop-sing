@@ -183,7 +183,7 @@ def render_idle_bar(app):
 
 def main():
     app = QApplication(sys.argv)
-    print("[字体] 装入 MiSans %d 个字重" % load_fonts())
+    print("[字体] 装入免费字体 %d 个文件" % load_fonts())
     os.makedirs(BACKUP, exist_ok=True)
     for fname in ("real-05-settings-saver.png", "real-06-settings-sync.png"):
         b = os.path.join(BACKUP, fname)
