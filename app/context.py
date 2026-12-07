@@ -43,7 +43,8 @@ class AppContext:
             config_path=runtime.CONFIG_PATH,
             listening_path=listening_store.default_path(),
             font_dir=runtime.USER_FONT_DIR,
-            log_path=os.path.join(runtime.CFG_DIR, "desktop-lyrics.log"),
+            log_path=runtime.log_path() if hasattr(runtime, "log_path")
+            else os.path.join(runtime.CFG_DIR, "desktop-lyrics.log"),
         )
         return cls(
             version=str(runtime.APP_VERSION),

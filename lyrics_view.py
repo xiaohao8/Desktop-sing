@@ -9,48 +9,57 @@ from __future__ import annotations
 
 import math
 import os
+
+import threading
 import time
-import http.client
-import hashlib
-import ipaddress
-import json
 import re
-import socket
-import ssl
-import urllib.parse
 from collections import OrderedDict
 from datetime import datetime
 
 from PySide6.QtCore import (
-    QEvent, QPropertyAnimation, QPoint, QPointF, QRectF, QSize, Qt, QThread,
-    QTimer, Signal,
+    QEasingCurve, QEvent, QPropertyAnimation, QPoint, QPointF, QRectF, QSize, Qt,
+    QThread, QTimer, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter,
     QPainterPath, QPen, QPixmap, QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QFileDialog,
+    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QPushButton, QLineEdit, QFileDialog,
     QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
     QScrollArea, QSizeGrip, QSizePolicy, QSlider, QSpacerItem,
     QStackedWidget, QVBoxLayout,
     QWidget,
 )
 
+import ui_glass
 import ui_theme
+from ui import leibox
+from ui import leibox_widgets as lbw
+from i18n import UI_LANG_LABELS, UI_LANGS
+from ui import tints
+from ui.stage import chrome as stage_chrome, light_wash, placeholder as stage_placeholder
+from ui.chrome import make_media_icon
 
 
-INK = "#1c2026"
-INK_SOFT = "#6e716f"
-PAPER = "#faf8f3"
-PAPER_DEEP = "#f2ede4"
-VERMILION = "#C2410C"
-STAGE = "#080a0f"
-STAGE_SOFT = "#151820"
+INK = ui_theme.VIEW_INK
+INK_SOFT = ui_theme.VIEW_INK_SOFT
+PAPER = ui_theme.VIEW_PAPER
+PAPER_DEEP = ui_theme.VIEW_PAPER_DEEP
+VERMILION = ui_theme.VIEW_VERMILION
+STAGE = ui_theme.VIEW_STAGE
+STAGE_SOFT = ui_theme.VIEW_STAGE_SOFT
 LINE = "rgba(24,28,34,18)"
 
 _UI_FONT_FAMILY_CACHE = None
+
+
+def _tc(value, fallback=ui_theme.VIEW_TEXT_FALLBACK):
+    """主题令牌是 CSS 字符串（rgba(...)），QColor("rgba(...)") 会静默解析成
+    纯黑（alpha=255）——浅色界面上那些「黑印」就是这么来的。绘制取色统一
+    走这里，交给能解析 rgba 的解析器。"""
+    return ui_glass.qcolor(value, fallback)
 
 
 def _ui_font_family() -> str:
@@ -60,7 +69,8 @@ def _ui_font_family() -> str:
     try:
         from PySide6.QtGui import QFontDatabase
         fams = set(QFontDatabase.families())
-        for name in ("Microsoft YaHei UI", "Microsoft YaHei", "MiSans", "Segoe UI"):
+        for name in ("Noto Sans SC", "DingTalk JinBuTi",
+                     "Alibaba PuHuiTi 3.0", "LXGW WenKai"):
             if name in fams:
                 _UI_FONT_FAMILY_CACHE = name
                 return name
@@ -69,7 +79,7 @@ def _ui_font_family() -> str:
     try:
         _UI_FONT_FAMILY_CACHE = QApplication.font().family()
     except Exception:
-        _UI_FONT_FAMILY_CACHE = "Microsoft YaHei UI"
+        _UI_FONT_FAMILY_CACHE = "Noto Sans SC"
     return _UI_FONT_FAMILY_CACHE
 
 
@@ -81,24 +91,6 @@ def reset_ui_font_cache():
 
 def _identity(s: str) -> str:
     return s
-
-
-class IconButton(QPushButton):
-    """Button that gets a soft lift on hover without shifting its layout."""
-
-    def __init__(self, text: str = "", parent=None):
-        super().__init__(text, parent)
-        self._shadow = None
-
-    def enterEvent(self, e):
-        if self._shadow is None:
-            shadow = QGraphicsDropShadowEffect(self)
-            shadow.setBlurRadius(22)
-            shadow.setOffset(0, 7)
-            shadow.setColor(QColor(0, 0, 0, 130))
-            self.setGraphicsEffect(shadow)
-            self._shadow = shadow
-        super().enterEvent(e)
 
 
 def _pick_ui_font(px: int, bold: bool = False, serif: bool = False) -> QFont:
@@ -178,1095 +170,70 @@ def _history_track_adapter(track):
     }
 
 
-def _playlist_public_addresses(host: str) -> list[tuple[str, int]]:
-    """Resolve every A/AAAA record and reject any non-public address."""
-    host = (host or "").strip().strip("[]").lower()
-    if not host or host in {"localhost", "ip6-localhost", "ip6-loopback"}:
-        return []
-    try:
-        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except (OSError, UnicodeError):
-        return []
-    if not infos:
-        return []
-    addresses = []
-    for info in infos:
-        if info[0] not in (socket.AF_INET, socket.AF_INET6):
-            continue
-        try:
-            address = ipaddress.ip_address(info[4][0])
-        except ValueError:
-            return []
-        # 公网单播才放行：is_global 已排除 loopback/link-local/private/
-        # CGNAT(100.64.0.0/10)/保留段；多播单独再拦一次。
-        if not address.is_global or address.is_multicast:
-            return []
-        if (info[4][0], info[0]) not in addresses:
-            addresses.append((info[4][0], info[0]))
-    return addresses
-
-
-def _playlist_host_is_public(host: str) -> bool:
-    """Return whether all resolved records are public HTTP(S) targets."""
-    return bool(_playlist_public_addresses(host))
-
-
-def _safe_playlist_url(url: str) -> urllib.parse.ParseResult:
-    parsed = urllib.parse.urlparse((url or "").strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("unsupported-playlist-url")
-    if _playlist_is_platform_url(parsed.hostname):
-        raise ValueError("platform-playlist-url")
-    if not _playlist_host_is_public(parsed.hostname):
-        raise ValueError("private-playlist-host")
-    return parsed
-
-
-def _playlist_is_platform_url(host: str) -> bool:
-    host = (host or "").strip().strip("[]").lower()
-    platform_hosts = {
-        "163cn.tv", "b23.tv", "bilibili.com", "deezer.com", "h5.nf.migu.cn",
-        "joox.com", "kkbox.com", "kugou.com", "kuwo.cn", "music.163.com",
-        "music.apple.com", "music.migu.cn", "music.youtube.com",
-        "open.spotify.com", "soundcloud.com", "tidal.com", "y.qq.com",
-    }
-    return any(host == item or host.endswith("." + item)
-               for item in platform_hosts)
-
-
-_QQ_PLAYLIST_HOSTS = (
-    "y.qq.com", "i.y.qq.com", "c.y.qq.com", "u.y.qq.com", "c6.y.qq.com",
+from playlists import (  # noqa: F401
+    _PinnedHTTPConnection,
+    _PinnedHTTPSConnection,
+    _decode_playlist,
+    _extract_playlist_url,
+    _fetch_kugou_playlist_tracks,
+    _fetch_kuwo_playlist_tracks,
+    _fetch_migu_playlist_tracks,
+    _fetch_netease_playlist_tracks,
+    _fetch_playlist_bytes,
+    _fetch_qq_playlist_tracks,
+    _host_matches,
+    _is_playlist_source_line,
+    _kugou_api_payload,
+    _kugou_global_id_in_url,
+    _kugou_playlist_global_id,
+    _kugou_playlist_host,
+    _kugou_playlist_id_in_url,
+    _kugou_signature,
+    _kuwo_playlist_host,
+    _kuwo_playlist_id_in_url,
+    _load_playlist_tracks,
+    _migu_api_host,
+    _migu_playlist_host,
+    _migu_playlist_id_in_url,
+    _netease_playlist_host,
+    _netease_playlist_id_in_url,
+    _parse_m3u,
+    _parse_netease_playlist_payload,
+    _parse_qq_playlist_payload,
+    _platform_follow,
+    _platform_playlist_id_from_url,
+    _platform_request_once,
+    _playlist_error_message,
+    _playlist_host_is_public,
+    _playlist_is_platform_url,
+    _playlist_numeric_query_id,
+    _playlist_platform_kind,
+    _playlist_public_addresses,
+    _playlist_query,
+    _playlist_request_once,
+    _qq_follow,
+    _qq_playlist_host,
+    _qq_playlist_id_from_url,
+    _qq_playlist_id_in_url,
+    _qq_request_once,
+    _safe_playlist_url,
+    _KUGOU_ANDROID_UA,
+    _KUGOU_APP_ID,
+    _KUGOU_CLIENT_VERSION,
+    _KUGOU_MID,
+    _KUGOU_MOBILE_UA,
+    _KUGOU_PLAYLIST_HOSTS,
+    _KUGOU_SIGN_SALT,
+    _KUWO_PLAYLIST_HOSTS,
+    _MAX_PLAYLIST_FILE_BYTES,
+    _MAX_PLAYLIST_TRACKS,
+    _MIGU_API_HOSTS,
+    _MIGU_PLAYLIST_HOSTS,
+    _NETEASE_PLAYLIST_HOSTS,
+    _PLAYLIST_URL_RE,
+    _QQ_PLAYLIST_HOSTS,
+    parse_playlist_url,
 )
-# Public playlist protocol references (metadata endpoints only):
-# - NetEase: api-enhanced (MIT), /api/v6/playlist/detail
-# - Kugou: MakcRe/KuGouMusicApi (MIT), gateway signature + pubsongs v2
-# - Kuwo: kuwoMusicApi (Apache-2.0), m.kuwo.cn newh5app wapi
-# - Migu: MiguMusicApi (protocol reference), MIGUM3.0 playlist songs
-_NETEASE_PLAYLIST_HOSTS = (
-    "music.163.com", "y.music.163.com", "163cn.tv",
-)
-_KUGOU_PLAYLIST_HOSTS = ("kugou.com",)
-_KUWO_PLAYLIST_HOSTS = ("kuwo.cn",)
-_MIGU_PLAYLIST_HOSTS = ("music.migu.cn", "h5.nf.migu.cn")
-_MIGU_API_HOSTS = ("app.c.nf.migu.cn",)
-_KUGOU_MOBILE_UA = (
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
-    "Mobile/15E148 Safari/604.1"
-)
-_KUGOU_APP_ID = 1005
-_KUGOU_CLIENT_VERSION = 20489
-_KUGOU_SIGN_SALT = "OIlwieks28dk2k092lksi2UIkp"
-_KUGOU_MID = os.urandom(16).hex()
-_KUGOU_ANDROID_UA = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
-_PLAYLIST_URL_RE = re.compile(
-    r"https?://[^\s<>\"'，。！？、；：（）【】《》]+", re.IGNORECASE)
-
-
-def _host_matches(host: str, suffixes: tuple[str, ...]) -> bool:
-    host = (host or "").strip().strip("[]").lower()
-    return any(host == item or host.endswith("." + item)
-               for item in suffixes)
-
-
-def _qq_playlist_host(host: str) -> bool:
-    """Only official QQ Music share/API hosts may be fetched."""
-    return _host_matches(host, _QQ_PLAYLIST_HOSTS)
-
-
-def _netease_playlist_host(host: str) -> bool:
-    return _host_matches(host, _NETEASE_PLAYLIST_HOSTS)
-
-
-def _kugou_playlist_host(host: str) -> bool:
-    return _host_matches(host, _KUGOU_PLAYLIST_HOSTS)
-
-
-def _kuwo_playlist_host(host: str) -> bool:
-    return _host_matches(host, _KUWO_PLAYLIST_HOSTS)
-
-
-def _migu_playlist_host(host: str) -> bool:
-    return _host_matches(host, _MIGU_PLAYLIST_HOSTS)
-
-
-def _migu_api_host(host: str) -> bool:
-    return _host_matches(host, _MIGU_API_HOSTS)
-
-
-def _playlist_platform_kind(host: str) -> str:
-    """Return the supported platform id for a share host, else ''."""
-    if _qq_playlist_host(host):
-        return "qq"
-    if _netease_playlist_host(host):
-        return "netease"
-    if _kugou_playlist_host(host):
-        return "kugou"
-    if _kuwo_playlist_host(host):
-        return "kuwo"
-    if _migu_playlist_host(host):
-        return "migu"
-    return ""
-
-
-def _extract_playlist_url(text: str) -> str:
-    """Return the first URL in a share message, preferring a platform link.
-
-    QQ Music's mobile share sheet copies a sentence, not a bare URL.  M3U
-    links may also arrive with surrounding text, so both paths use this.
-    """
-    urls = _PLAYLIST_URL_RE.findall(text or "")
-    if not urls:
-        return ""
-    for candidate in urls:
-        host = urllib.parse.urlparse(candidate).hostname or ""
-        if _playlist_platform_kind(host):
-            return candidate.rstrip(".,;:!?)]}>\"'，。！？、；：）】》")
-    return urls[0].rstrip(".,;:!?)]}>\"'，。！？、；：）】》")
-
-
-def _playlist_query(url: str) -> tuple[urllib.parse.ParseResult, dict]:
-    parsed = urllib.parse.urlparse((url or "").strip())
-    query = dict(urllib.parse.parse_qs(
-        parsed.query, keep_blank_values=False))
-    fragment = parsed.fragment or ""
-    if "?" in fragment:
-        query.update(urllib.parse.parse_qs(
-            fragment.split("?", 1)[1], keep_blank_values=False))
-    return parsed, query
-
-
-def _playlist_numeric_query_id(query: dict,
-                               keys: tuple[str, ...]) -> str:
-    for key in keys:
-        for value in query.get(key, []):
-            value = str(value).strip()
-            if value.isdigit() and len(value) >= 3:
-                return value
-    return ""
-
-
-def _netease_playlist_id_in_url(url: str) -> str:
-    parsed, query = _playlist_query(url)
-    playlist_id = _playlist_numeric_query_id(
-        query, ("id", "playlistId", "playlist_id"))
-    if playlist_id:
-        return playlist_id
-    match = re.search(r"/playlist(?:/detail)?/(\d{3,})",
-                      parsed.path, re.IGNORECASE)
-    return match.group(1) if match else ""
-
-
-def _kugou_playlist_id_in_url(url: str) -> str:
-    parsed, query = _playlist_query(url)
-    if re.search(r"(?:special|plist|playlist|share)|\d{3,}",
-                 parsed.path, re.IGNORECASE):
-        playlist_id = _playlist_numeric_query_id(
-            query, ("id", "specialid", "specialId"))
-        if playlist_id:
-            return playlist_id
-    playlist_id = _playlist_numeric_query_id(
-        query, ("specialid", "specialId"))
-    if playlist_id:
-        return playlist_id
-    match = re.search(
-        r"/(?:special/single|plist/list)/(\d{3,})",
-        parsed.path, re.IGNORECASE)
-    return match.group(1) if match else ""
-
-
-def _kugou_global_id_in_url(url: str) -> str:
-    _parsed, query = _playlist_query(url)
-    for key in ("global_collection_id", "global_specialid"):
-        for value in query.get(key, []):
-            value = str(value).strip()
-            if value.startswith("collection_"):
-                return value
-    return ""
-
-
-def _kuwo_playlist_id_in_url(url: str) -> str:
-    parsed, query = _playlist_query(url)
-    playlist_id = _playlist_numeric_query_id(
-        query, ("pid", "id", "playlistId"))
-    if playlist_id:
-        return playlist_id
-    match = re.search(r"/(?:playlist_detail|playlist)/(\d{3,})",
-                      parsed.path, re.IGNORECASE)
-    return match.group(1) if match else ""
-
-
-def _migu_playlist_id_in_url(url: str) -> str:
-    parsed, query = _playlist_query(url)
-    playlist_id = _playlist_numeric_query_id(
-        query, ("playlistId", "id", "pid"))
-    if playlist_id:
-        return playlist_id
-    match = re.search(r"/playlist/(\d{3,})", parsed.path, re.IGNORECASE)
-    if match:
-        return match.group(1)
-    segment = parsed.path.rstrip("/").split("/")[-1]
-    if segment.isdigit() and len(segment) >= 3:
-        return segment
-    return ""
-
-
-def _qq_playlist_id_in_url(url: str) -> str:
-    parsed = urllib.parse.urlparse(url or "")
-    query = {key.lower(): values
-             for key, values in urllib.parse.parse_qs(parsed.query).items()}
-    id_keys = ("disstid", "playlistid", "playlist_id")
-    if re.search(r"(?:taoge|playlist|share)", parsed.path, re.IGNORECASE):
-        id_keys = ("id",) + id_keys
-    for key in id_keys:
-        for value in query.get(key, []):
-            value = str(value).strip()
-            if value.isdigit() and len(value) >= 5:
-                return value
-    match = re.search(
-        r"/(?:playlist|playlistdetail|taoge)/(\d{5,})(?:/|$)",
-        parsed.path, re.IGNORECASE)
-    if match:
-        return match.group(1)
-    return ""
-
-
-def _qq_request_once(url: str, *, headers: dict,
-                     timeout: float = 10.0,
-                     max_bytes: int = 2 * 1024 * 1024
-                     ) -> tuple[int, str | None, bytes]:
-    """One pinned request to an official QQ Music host."""
-    parsed = urllib.parse.urlparse((url or "").strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("qq-playlist-host")
-    if not _qq_playlist_host(parsed.hostname):
-        raise ValueError("qq-playlist-host")
-    host = parsed.hostname
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    pinned_addresses = _playlist_public_addresses(host)
-    if not pinned_addresses:
-        raise ValueError("qq-playlist-host")
-    path = parsed.path or "/"
-    if parsed.query:
-        path += "?" + parsed.query
-    last_error = None
-    for address, _family in pinned_addresses:
-        try:
-            return _playlist_request_once(
-                parsed.scheme, host, port, path, timeout, address,
-                max_bytes, headers=headers)
-        except (OSError, http.client.HTTPException) as exc:
-            last_error = exc
-    if last_error is not None:
-        raise last_error
-    raise ValueError("qq-playlist-host")
-
-
-def _qq_follow(url: str, *, headers: dict, max_bytes: int = 2 * 1024 * 1024,
-               max_redirects: int = 5) -> tuple[str, bytes]:
-    """Follow QQ-host-only redirects and return the final URL and body."""
-    current = (url or "").strip()
-    seen = set()
-    for _ in range(max_redirects + 1):
-        if current in seen:
-            raise ValueError("qq-playlist-id")
-        seen.add(current)
-        status, location, data = _qq_request_once(
-            current, headers=headers, max_bytes=max_bytes)
-        if status in (301, 302, 303, 307, 308):
-            if not location:
-                raise ValueError("qq-playlist-id")
-            current = urllib.parse.urljoin(current, location)
-            continue
-        if status != 200:
-            raise ValueError("qq-playlist-api")
-        if len(data) > max_bytes:
-            raise ValueError("playlist-too-large")
-        return current, data
-    raise ValueError("qq-playlist-api")
-
-
-def _qq_playlist_id_from_url(url: str) -> str:
-    """Extract a playlist id, resolving c6.y.qq.com short shares if needed."""
-    parsed = urllib.parse.urlparse((url or "").strip())
-    if not _qq_playlist_host(parsed.hostname):
-        raise ValueError("qq-playlist-host")
-    playlist_id = _qq_playlist_id_in_url(url)
-    if playlist_id:
-        return playlist_id
-    final_url, _ = _qq_follow(
-        url,
-        headers={"Accept": "text/html,application/xhtml+xml,*/*",
-                 "Referer": "https://y.qq.com/"},
-        max_bytes=256 * 1024)
-    playlist_id = _qq_playlist_id_in_url(final_url)
-    if playlist_id:
-        return playlist_id
-    raise ValueError("qq-playlist-id")
-
-
-def _parse_qq_playlist_payload(payload) -> list[dict]:
-    """Map QQ Music's public playlist JSON to the local track contract."""
-    if not isinstance(payload, dict):
-        raise ValueError("qq-playlist-api")
-    code = payload.get("code")
-    subcode = payload.get("subcode")
-    if str(code) != "0" or (subcode is not None and str(subcode) != "0"):
-        raise ValueError("qq-playlist-api")
-    cdlist = payload.get("cdlist") or []
-    if not cdlist or not isinstance(cdlist[0], dict):
-        raise ValueError("qq-playlist-empty")
-    playlist = cdlist[0]
-    songs = playlist.get("songlist") or []
-    if not isinstance(songs, list):
-        raise ValueError("qq-playlist-api")
-    try:
-        total = int(playlist.get("total_song_num") or 0)
-    except (TypeError, ValueError):
-        total = 0
-    if total > _MAX_PLAYLIST_TRACKS:
-        raise ValueError("playlist-too-many-tracks")
-    tracks = []
-    seen = set()
-    for index, song in enumerate(songs):
-        if not isinstance(song, dict):
-            continue
-        title = str(song.get("songname") or song.get("title") or "").strip()
-        if not title:
-            continue
-        artist = " / ".join(
-            str(singer.get("name") or "").strip()
-            for singer in (song.get("singer") or [])
-            if isinstance(singer, dict) and str(singer.get("name") or "").strip())
-        try:
-            duration = max(0.0, float(song.get("interval") or 0.0))
-        except (TypeError, ValueError):
-            duration = 0.0
-        key = (title.casefold(), artist.casefold())
-        if key in seen:
-            continue
-        seen.add(key)
-        songmid = str(song.get("songmid") or "").strip()
-        tracks.append({
-            "title": title,
-            "artist": artist,
-            "duration": duration,
-            "album": str(song.get("albumname") or "").strip(),
-            "source": "qqmusic:%s" % (songmid or "%s:%d" % (
-                playlist.get("disstid") or "", index)),
-        })
-    if not tracks:
-        raise ValueError("qq-playlist-empty")
-    return tracks
-
-
-def _fetch_qq_playlist_tracks(url: str) -> list[dict]:
-    """Read a public QQ Music playlist's metadata; never fetch audio."""
-    playlist_id = _qq_playlist_id_from_url(url)
-    api = (
-        "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?"
-        "type=1&json=1&utf8=1&onlysong=0&disstid=%s&format=json&g_tk=5381&"
-        "loginUin=0&hostUin=0&inCharset=utf8&outCharset=utf-8&notice=0&"
-        "platform=yqq.json&needNewCode=0"
-    ) % urllib.parse.quote(playlist_id, safe="")
-    _, data = _qq_follow(
-        api,
-        headers={"Accept": "application/json,text/plain,*/*",
-                 "Referer": "https://y.qq.com/"},
-    )
-    try:
-        payload = json.loads(_decode_playlist(data))
-    except (TypeError, ValueError):
-        raise ValueError("qq-playlist-api")
-    return _parse_qq_playlist_payload(payload)
-
-
-def _platform_request_once(url: str, *, host_check, headers: dict,
-                           timeout: float = 10.0,
-                           max_bytes: int = 2 * 1024 * 1024
-                           ) -> tuple[int, str | None, bytes]:
-    """One pinned request to an allowlisted music-platform host."""
-    parsed = urllib.parse.urlparse((url or "").strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("platform-playlist-host")
-    if not host_check(parsed.hostname):
-        raise ValueError("platform-playlist-host")
-    host = parsed.hostname
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    pinned_addresses = _playlist_public_addresses(host)
-    if not pinned_addresses:
-        raise ValueError("platform-playlist-host")
-    path = parsed.path or "/"
-    if parsed.query:
-        path += "?" + parsed.query
-    last_error = None
-    for address, _family in pinned_addresses:
-        try:
-            return _playlist_request_once(
-                parsed.scheme, host, port, path, timeout, address,
-                max_bytes, headers=headers)
-        except (OSError, http.client.HTTPException) as exc:
-            last_error = exc
-    if last_error is not None:
-        raise ValueError("platform-playlist-api") from last_error
-    raise ValueError("platform-playlist-host")
-
-
-def _platform_follow(url: str, *, host_check, headers: dict,
-                     max_bytes: int = 2 * 1024 * 1024,
-                     max_redirects: int = 5) -> tuple[str, bytes]:
-    """Follow redirects only inside one platform's host allowlist."""
-    current = (url or "").strip()
-    seen = set()
-    for _ in range(max_redirects + 1):
-        if current in seen:
-            raise ValueError("platform-playlist-api")
-        seen.add(current)
-        status, location, data = _platform_request_once(
-            current, host_check=host_check, headers=headers,
-            max_bytes=max_bytes)
-        if status in (301, 302, 303, 307, 308):
-            if not location:
-                raise ValueError("platform-playlist-api")
-            current = urllib.parse.urljoin(current, location)
-            continue
-        if status != 200:
-            raise ValueError("platform-playlist-api")
-        if len(data) > max_bytes:
-            raise ValueError("playlist-too-large")
-        return current, data
-    raise ValueError("platform-playlist-api")
-
-
-def _platform_playlist_id_from_url(
-        url: str, *, host_check, id_func, headers: dict,
-        patterns: tuple[str, ...] = (),
-        max_bytes: int = 512 * 1024) -> str:
-    """Extract an id, following share redirects inside the platform."""
-    parsed = urllib.parse.urlparse((url or "").strip())
-    if not host_check(parsed.hostname):
-        raise ValueError("platform-playlist-host")
-    playlist_id = id_func(url)
-    if playlist_id:
-        return playlist_id
-    final_url, data = _platform_follow(
-        url, host_check=host_check, headers=headers, max_bytes=max_bytes)
-    playlist_id = id_func(final_url)
-    if playlist_id:
-        return playlist_id
-    text = _decode_playlist(data)
-    for pattern in patterns:
-        match = re.search(pattern, text, re.IGNORECASE)
-        if match:
-            return match.group(1)
-    raise ValueError("platform-playlist-id")
-
-
-def _parse_netease_playlist_payload(payload) -> list[dict]:
-    """Map NetEase Cloud Music's public playlist JSON to local tracks."""
-    if not isinstance(payload, dict) or str(payload.get("code")) != "200":
-        raise ValueError("platform-playlist-api")
-    playlist = payload.get("playlist")
-    if not isinstance(playlist, dict):
-        raise ValueError("platform-playlist-api")
-    try:
-        total = int(playlist.get("trackCount") or 0)
-    except (TypeError, ValueError):
-        total = 0
-    if total > _MAX_PLAYLIST_TRACKS:
-        raise ValueError("playlist-too-many-tracks")
-    songs = playlist.get("tracks") or []
-    if not isinstance(songs, list):
-        raise ValueError("platform-playlist-api")
-    tracks = []
-    seen = set()
-    for song in songs:
-        if not isinstance(song, dict):
-            continue
-        title = str(song.get("name") or "").strip()
-        if not title:
-            continue
-        artists = song.get("ar") or song.get("artists") or []
-        artist = " / ".join(
-            str(item.get("name") or "").strip()
-            for item in artists
-            if isinstance(item, dict) and str(item.get("name") or "").strip())
-        album = song.get("al") or song.get("album") or {}
-        album_name = str(
-            album.get("name") if isinstance(album, dict) else "").strip()
-        raw_duration = song.get("dt")
-        if raw_duration is None:
-            raw_duration = song.get("duration") or 0
-        try:
-            duration = max(0.0, float(raw_duration) / 1000.0)
-        except (TypeError, ValueError):
-            duration = 0.0
-        key = (title.casefold(), artist.casefold())
-        if key in seen:
-            continue
-        seen.add(key)
-        tracks.append({
-            "title": title,
-            "artist": artist,
-            "duration": duration,
-            "album": album_name,
-            "source": "netease:%s" % (song.get("id") or ""),
-        })
-    if not tracks:
-        raise ValueError("platform-playlist-empty")
-    return tracks
-
-
-def _fetch_netease_playlist_tracks(url: str) -> list[dict]:
-    """Read a public NetEase playlist's metadata; never fetch audio."""
-    headers = {"Accept": "application/json,text/html,*/*",
-               "Referer": "https://music.163.com/"}
-    playlist_id = _platform_playlist_id_from_url(
-        url, host_check=_netease_playlist_host,
-        id_func=_netease_playlist_id_in_url, headers=headers,
-        patterns=(r"[?&]id=(\d{3,})",
-                  r"playlistId[\"']?\s*[:=]\s*[\"']?(\d{3,})"))
-    api = (
-        "https://music.163.com/api/v6/playlist/detail?id=%s&n=1000"
-        % urllib.parse.quote(playlist_id, safe="")
-    )
-    _, data = _platform_follow(
-        api, host_check=_netease_playlist_host,
-        headers={"Accept": "application/json,text/plain,*/*",
-                 "Referer": "https://music.163.com/"},
-        max_bytes=6 * 1024 * 1024)
-    try:
-        payload = json.loads(_decode_playlist(data))
-    except (TypeError, ValueError):
-        raise ValueError("platform-playlist-api")
-    return _parse_netease_playlist_payload(payload)
-
-
-def _kugou_signature(params: dict) -> str:
-    """Kugou Android query signature.
-
-    Scheme documented by MakcRe/KuGouMusicApi (MIT):
-    MD5(salt + sorted key=value pairs + body + salt).
-    """
-    parts = []
-    for key in sorted(params):
-        value = params[key]
-        if isinstance(value, (dict, list)):
-            value = json.dumps(value, ensure_ascii=False,
-                               separators=(",", ":"))
-        parts.append("%s=%s" % (key, value))
-    body = "".join(parts)
-    return hashlib.md5(
-        (_KUGOU_SIGN_SALT + body + _KUGOU_SIGN_SALT).encode("utf-8")
-    ).hexdigest()
-
-
-def _kugou_api_payload(params: dict) -> dict:
-    query = {
-        "area_code": 1,
-        "plat": 1,
-        "type": 1,
-        "mode": 1,
-        "personal_switch": 1,
-        "extend_fields": "abtags,hot_cmt,popularization",
-        "pagesize": 100,
-        "dfid": "-",
-        "uuid": "-",
-        "appid": _KUGOU_APP_ID,
-        "clientver": _KUGOU_CLIENT_VERSION,
-        "clienttime": int(time.time()),
-        "mid": _KUGOU_MID,
-    }
-    query.update(params)
-    query["signature"] = _kugou_signature(query)
-    api = (
-        "https://gateway.kugou.com/pubsongs/v2/"
-        "get_other_list_file_nofilt?"
-        + urllib.parse.urlencode(query)
-    )
-    _, data = _platform_follow(
-        api, host_check=_kugou_playlist_host,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": _KUGOU_ANDROID_UA,
-            "dfid": "-",
-            "clienttime": str(query["clienttime"]),
-            "mid": _KUGOU_MID,
-            "kg-rc": "1",
-            "kg-thash": "5d816a0",
-            "kg-rec": "1",
-            "kg-rf": "B9EDA08A64250DEFFBCADDEE00F8F25F",
-        },
-        max_bytes=6 * 1024 * 1024)
-    try:
-        payload = json.loads(_decode_playlist(data))
-    except (TypeError, ValueError):
-        raise ValueError("platform-playlist-api")
-    if int(payload.get("error_code") or 0) != 0:
-        raise ValueError("platform-playlist-api")
-    return payload
-
-
-def _kugou_playlist_global_id(url: str) -> str:
-    global_id = _kugou_global_id_in_url(url)
-    if global_id:
-        return global_id
-    headers = {"Accept": "application/json,text/html,*/*",
-               "Referer": "https://m.kugou.com/",
-               "User-Agent": _KUGOU_MOBILE_UA}
-    special_id = _platform_playlist_id_from_url(
-        url, host_check=_kugou_playlist_host,
-        id_func=_kugou_playlist_id_in_url, headers=headers,
-        patterns=(r'"specialid"\s*:\s*"?(\d{3,})',
-                  r"specialid\s*[:=]\s*['\"]?(\d{3,})"),
-        max_bytes=1024 * 1024)
-    api = ("https://m.kugou.com/plist/list/%s?json=true"
-           % urllib.parse.quote(special_id, safe=""))
-    _, data = _platform_follow(
-        api, host_check=_kugou_playlist_host, headers=headers,
-        max_bytes=1024 * 1024)
-    try:
-        payload = json.loads(_decode_playlist(data))
-        info = (payload.get("info") or {}).get("list") or {}
-        global_id = (info.get("global_specialid")
-                     or info.get("global_collection_id"))
-    except (AttributeError, TypeError, ValueError):
-        global_id = ""
-    if not global_id:
-        raise ValueError("platform-playlist-id")
-    return str(global_id)
-
-
-def _fetch_kugou_playlist_tracks(url: str) -> list[dict]:
-    """Read a public Kugou playlist's metadata; never fetch audio."""
-    global_id = _kugou_playlist_global_id(url)
-    tracks = []
-    seen = set()
-    begin = 0
-    while begin < _MAX_PLAYLIST_TRACKS:
-        payload = _kugou_api_payload({
-            "begin_idx": begin,
-            "global_collection_id": global_id,
-        })
-        block = payload.get("data") or {}
-        try:
-            total = int(block.get("count") or 0)
-        except (TypeError, ValueError):
-            total = 0
-        if total > _MAX_PLAYLIST_TRACKS:
-            raise ValueError("playlist-too-many-tracks")
-        songs = block.get("songs") or []
-        if not isinstance(songs, list) or not songs:
-            break
-        for song in songs:
-            if not isinstance(song, dict):
-                continue
-            name = str(song.get("name") or "").strip()
-            title = name
-            if " - " in name:
-                title = name.split(" - ", 1)[1].strip()
-            if not title:
-                title = str(song.get("filename") or "").strip()
-            if not title:
-                continue
-            artist = " / ".join(
-                str(item.get("name") or "").strip()
-                for item in (song.get("singerinfo") or [])
-                if isinstance(item, dict)
-                and str(item.get("name") or "").strip())
-            if not artist and " - " in name:
-                artist = name.split(" - ", 1)[0].strip()
-            album = song.get("albuminfo") or {}
-            album_name = str(
-                album.get("name") if isinstance(album, dict) else "").strip()
-            raw_duration = (song.get("timelen")
-                            or song.get("timelength") or 0)
-            try:
-                duration = max(0.0, float(raw_duration) / 1000.0)
-            except (TypeError, ValueError):
-                duration = 0.0
-            key = (title.casefold(), artist.casefold())
-            if key in seen:
-                continue
-            seen.add(key)
-            tracks.append({
-                "title": title,
-                "artist": artist,
-                "duration": duration,
-                "album": album_name,
-                "source": "kugou:%s" % (
-                    song.get("hash") or song.get("audio_id") or ""),
-            })
-        begin += len(songs)
-        if total and len(tracks) >= total:
-            break
-        if len(songs) < 100:
-            break
-    if not tracks:
-        raise ValueError("platform-playlist-empty")
-    return tracks
-
-
-def _fetch_kuwo_playlist_tracks(url: str) -> list[dict]:
-    """Read a public Kuwo playlist's metadata; never fetch audio."""
-    headers = {"Accept": "application/json,text/html,*/*",
-               "Referer": "https://www.kuwo.cn/"}
-    playlist_id = _platform_playlist_id_from_url(
-        url, host_check=_kuwo_playlist_host,
-        id_func=_kuwo_playlist_id_in_url, headers=headers,
-        patterns=(r"playlist_detail/(\d{3,})",
-                  r"[\"']id[\"']\s*:\s*(\d{3,})"))
-    tracks = []
-    seen = set()
-    total = 0
-    page = 1
-    while page <= 10:
-        api = (
-            "https://m.kuwo.cn/newh5app/wapi/api/www/playlist/"
-            "playListInfo?pid=%s&pn=%d&rn=100"
-            % (urllib.parse.quote(playlist_id, safe=""), page)
-        )
-        _, data = _platform_follow(
-            api, host_check=_kuwo_playlist_host,
-            headers={"Accept": "application/json",
-                     "Referer": "https://m.kuwo.cn/newh5app/"
-                                "playlist_detail/%s" % playlist_id},
-            max_bytes=4 * 1024 * 1024)
-        try:
-            payload = json.loads(_decode_playlist(data))
-        except (TypeError, ValueError):
-            raise ValueError("platform-playlist-api")
-        if str(payload.get("code")) != "200":
-            raise ValueError("platform-playlist-api")
-        block = payload.get("data") or {}
-        try:
-            total = int(block.get("total") or 0)
-        except (TypeError, ValueError):
-            total = 0
-        if total > _MAX_PLAYLIST_TRACKS:
-            raise ValueError("playlist-too-many-tracks")
-        songs = block.get("musicList") or []
-        if not isinstance(songs, list) or not songs:
-            break
-        for song in songs:
-            if not isinstance(song, dict):
-                continue
-            title = str(song.get("name") or "").strip()
-            if not title:
-                continue
-            artist = str(song.get("artist") or "").strip()
-            try:
-                duration = max(0.0, float(song.get("duration") or 0.0))
-            except (TypeError, ValueError):
-                duration = 0.0
-            key = (title.casefold(), artist.casefold())
-            if key in seen:
-                continue
-            seen.add(key)
-            tracks.append({
-                "title": title,
-                "artist": artist,
-                "duration": duration,
-                "album": str(song.get("album") or "").strip(),
-                "source": "kuwo:%s" % (song.get("musicrid") or ""),
-            })
-        if total and len(tracks) >= total:
-            break
-        page += 1
-    if not tracks:
-        raise ValueError("platform-playlist-empty")
-    return tracks
-
-
-def _fetch_migu_playlist_tracks(url: str) -> list[dict]:
-    """Read a public Migu playlist's metadata; never fetch audio."""
-    headers = {"Accept": "application/json,text/html,*/*",
-               "Referer": "https://music.migu.cn/"}
-    playlist_id = _platform_playlist_id_from_url(
-        url, host_check=_migu_playlist_host,
-        id_func=_migu_playlist_id_in_url, headers=headers,
-        patterns=(r"playlist/(\d{3,})",
-                  r"playlistId[\"']?\s*[:=]\s*[\"']?(\d{3,})"))
-    tracks = []
-    seen = set()
-    total = 0
-    page = 1
-    while page <= 20:
-        api = (
-            "https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/"
-            "song/v2.0?pageNo=%d&pageSize=50&playlistId=%s"
-            % (page, urllib.parse.quote(playlist_id, safe=""))
-        )
-        _, data = _platform_follow(
-            api, host_check=_migu_api_host,
-            headers={
-                "Accept": "application/json, text/plain, */*",
-                "Origin": "https://h5.nf.migu.cn",
-                "Referer": "https://h5.nf.migu.cn/",
-                "ua": "Android_migu",
-                "version": "6.8.8",
-                "channel": "014021I",
-                "subchannel": "014021I",
-            },
-            max_bytes=4 * 1024 * 1024)
-        try:
-            payload = json.loads(_decode_playlist(data))
-        except (TypeError, ValueError):
-            raise ValueError("platform-playlist-api")
-        if str(payload.get("code")) != "000000":
-            raise ValueError("platform-playlist-api")
-        block = payload.get("data") or {}
-        try:
-            total = int(block.get("totalCount") or 0)
-        except (TypeError, ValueError):
-            total = 0
-        if total > _MAX_PLAYLIST_TRACKS:
-            raise ValueError("playlist-too-many-tracks")
-        songs = block.get("songList") or []
-        if not isinstance(songs, list) or not songs:
-            break
-        for song in songs:
-            if not isinstance(song, dict):
-                continue
-            title = str(song.get("songName") or "").strip()
-            if not title:
-                continue
-            artist = " / ".join(
-                str(item.get("name") or "").strip()
-                for item in (song.get("singerList") or [])
-                if isinstance(item, dict)
-                and str(item.get("name") or "").strip())
-            try:
-                duration = max(0.0, float(song.get("duration") or 0.0))
-            except (TypeError, ValueError):
-                duration = 0.0
-            key = (title.casefold(), artist.casefold())
-            if key in seen:
-                continue
-            seen.add(key)
-            tracks.append({
-                "title": title,
-                "artist": artist,
-                "duration": duration,
-                "album": str(song.get("album") or "").strip(),
-                "source": "migu:%s" % (song.get("contentId") or ""),
-            })
-        if total and len(tracks) >= total:
-            break
-        page += 1
-    if not tracks:
-        raise ValueError("platform-playlist-empty")
-    return tracks
-
-
-def _load_playlist_tracks(url: str) -> list[dict]:
-    """Dispatch a URL to a supported platform adapter or the M3U parser."""
-    host = urllib.parse.urlparse((url or "").strip()).hostname or ""
-    kind = _playlist_platform_kind(host)
-    if kind == "qq":
-        return _fetch_qq_playlist_tracks(url)
-    if kind == "netease":
-        return _fetch_netease_playlist_tracks(url)
-    if kind == "kugou":
-        return _fetch_kugou_playlist_tracks(url)
-    if kind == "kuwo":
-        return _fetch_kuwo_playlist_tracks(url)
-    if kind == "migu":
-        return _fetch_migu_playlist_tracks(url)
-    data = _fetch_playlist_bytes(url)
-    return _parse_m3u(_decode_playlist(data))
-
-
-def _fetch_playlist_bytes(url: str, *, timeout: float = 10.0,
-                          max_bytes: int = 2 * 1024 * 1024,
-                          max_redirects: int = 5) -> bytes:
-    """Fetch a playlist document with public-host and size constraints."""
-    current = (url or "").strip()
-    seen = set()
-    for _ in range(max_redirects + 1):
-        parsed = _safe_playlist_url(current)
-        if current in seen:
-            raise ValueError("playlist-redirect-loop")
-        seen.add(current)
-        host = parsed.hostname
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        pinned_addresses = _playlist_public_addresses(host)
-        if not pinned_addresses:
-            raise ValueError("private-playlist-host")
-        path = parsed.path or "/"
-        if parsed.query:
-            path += "?" + parsed.query
-        result = None
-        last_error = None
-        for address, _family in pinned_addresses:
-            try:
-                result = _playlist_request_once(
-                    parsed.scheme, host, port, path, timeout, address, max_bytes)
-                break
-            except (OSError, http.client.HTTPException) as exc:
-                last_error = exc
-        if result is None:
-            if last_error is not None:
-                raise last_error
-            raise ValueError("private-playlist-host")
-        status, location, data = result
-        if status in (301, 302, 303, 307, 308):
-            if not location:
-                raise ValueError("playlist-redirect-missing")
-            current = urllib.parse.urljoin(current, location)
-            continue
-        if status != 200:
-            raise ValueError("playlist-http-error")
-        if len(data) > max_bytes:
-            raise ValueError("playlist-too-large")
-        return data
-    raise ValueError("playlist-too-many-redirects")
-
-
-def _playlist_request_once(scheme: str, host: str, port: int, path: str,
-                           timeout: float, pinned_ip: str,
-                           max_bytes: int,
-                           headers: dict | None = None
-                           ) -> tuple[int, str | None, bytes]:
-    """Open one pinned connection and return (status, location, body)."""
-    if scheme == "https":
-        connection = _PinnedHTTPSConnection(
-            host, port, timeout=timeout, context=ssl.create_default_context())
-    else:
-        connection = _PinnedHTTPConnection(host, port, timeout=timeout)
-    connection.pinned_ip = pinned_ip
-    try:
-        request_headers = {
-            "User-Agent": "Desktop-sing-playlist/1.0",
-            "Accept": "audio/x-mpegurl,application/x-mpegurl,text/plain,*/*",
-        }
-        if headers:
-            request_headers.update(headers)
-        connection.request("GET", path, headers=request_headers)
-        response = connection.getresponse()
-        status = response.status
-        if status in (301, 302, 303, 307, 308):
-            return status, response.getheader("Location"), b""
-        if status != 200:
-            return status, None, b""
-        return status, None, response.read(max_bytes + 1)
-    finally:
-        connection.close()
-
-
-class _PinnedHTTPConnection(http.client.HTTPConnection):
-    pinned_ip = ""
-
-    def connect(self):
-        address = self.pinned_ip or self.host
-        self.sock = self._create_connection(
-            (address, self.port), self.timeout, self.source_address)
-        try:
-            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        except OSError:
-            pass
-
-
-class _PinnedHTTPSConnection(_PinnedHTTPConnection, http.client.HTTPSConnection):
-    def connect(self):
-        _PinnedHTTPConnection.connect(self)
-        server_hostname = self._tunnel_host or self.host
-        self.sock = self._context.wrap_socket(
-            self.sock, server_hostname=server_hostname)
-
-
-def _decode_playlist(data: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
-
-
-def _is_playlist_source_line(line: str) -> bool:
-    parsed = urllib.parse.urlparse(line)
-    if parsed.scheme in ("http", "https", "file"):
-        return bool(parsed.netloc or parsed.path)
-    if len(line) >= 3 and line[1] == ":" and line[2] in ("/", "\\"):
-        return True
-    return (line.startswith(("/", "\\", ".")) or os.path.isabs(line))
-
-
-def _parse_m3u(text: str) -> list[dict]:
-    tracks = []
-    seen = set()
-    pending = None
-    lines = text.splitlines()
-    has_m3u_marker = any(
-        line.upper().startswith("#EXTM3U") or
-        line.upper().startswith("#EXTINF:") for line in lines)
-    for raw in lines:
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith("#EXTINF:"):
-            metadata = line.split(":", 1)[1]
-            duration_text, _, title = metadata.partition(",")
-            try:
-                duration = max(0.0, float(duration_text))
-            except ValueError:
-                duration = 0.0
-            artist = ""
-            if " - " in title:
-                artist, title = title.rsplit(" - ", 1)
-            pending = {"title": title.strip() or "", "artist": artist.strip(),
-                       "duration": duration}
-            continue
-        if line.startswith("#"):
-            continue
-        if not has_m3u_marker and not _is_playlist_source_line(line):
-            return []
-        source_name = os.path.basename(urllib.parse.urlparse(line).path) or line
-        track = pending or {"title": "", "artist": "", "duration": 0.0}
-        if not track.get("title"):
-            track["title"] = source_name
-        track["source"] = line
-        track_key = ((track.get("title") or "").strip().casefold(),
-                     (track.get("artist") or "").strip().casefold())
-        if track_key in seen:
-            pending = None
-            continue
-        seen.add(track_key)
-        tracks.append(track)
-        pending = None
-    return tracks
-
-
-def _playlist_error_message(message: str, tr) -> str:
-    message = str(message or "")
-    if "qq-playlist-host" in message:
-        return tr("只支持 QQ 音乐官方分享链接。")
-    if "qq-playlist-id" in message:
-        return tr("没有从分享内容中找到 QQ 音乐歌单 ID，请粘贴完整分享文本。")
-    if "qq-playlist-empty" in message:
-        return tr("这个 QQ 音乐歌单不存在、未公开或没有曲目。")
-    if "qq-playlist-api" in message:
-        return tr("QQ 音乐歌单读取失败，请稍后重试。")
-    if "platform-playlist-host" in message:
-        return tr("歌单链接跳转到了不受支持的地址，已停止读取。")
-    if "platform-playlist-id" in message:
-        return tr("没有从链接中找到歌单 ID，请粘贴完整的分享链接或分享文本。")
-    if "platform-playlist-api" in message:
-        return tr("歌单读取失败。请确认歌单已公开且网络可用，然后重试。")
-    if "platform-playlist-empty" in message:
-        return tr("这个歌单不存在、未公开或没有曲目。")
-    if "platform-playlist-url" in message:
-        return tr("这个平台链接暂不支持，目前支持 QQ 音乐 / 网易云 / 酷狗 / 酷我 / 咪咕 的公开歌单；其他平台请导出 M3U/M3U8。")
-    if "private-playlist-host" in message:
-        return tr("这个地址指向内网或本机，已拒绝。请使用公网 M3U/M3U8 链接。")
-    if "playlist-too-large" in message:
-        return tr("歌单文件超过大小限制，请导入 2MB 以内的 M3U/M3U8。")
-    if "playlist-too-many-tracks" in message:
-        return tr("歌单曲目超过 1000 首，请精简后再导入。")
-    if "unsupported-playlist-url" in message:
-        return tr("无法读取这个歌单。请使用 M3U/M3U8 或支持平台的公开歌单链接。")
-    return tr("无法读取歌单，请检查网络或链接后重试。")
 
 
 def _history_cover_loader(track):
@@ -1295,8 +262,6 @@ def _history_cover_loader(track):
 
 
 _history_cover_loader._cache = OrderedDict()
-_MAX_PLAYLIST_FILE_BYTES = 2 * 1024 * 1024
-_MAX_PLAYLIST_TRACKS = 1000
 
 
 def _is_current_history_track(track, song, current_resume_id=""):
@@ -1361,14 +326,15 @@ def _draw_icon(p: QPainter, kind: str, r: QRectF, color: QColor):
         p.setPen(Qt.NoPen)
         p.drawPath(path)
     elif kind == "report":
-        p.drawLine(QPoint(int(x + w * 0.20), int(y + h * 0.78)),
-                   QPoint(int(x + w * 0.20), int(y + h * 0.48)))
-        p.drawLine(QPoint(int(x + w * 0.44), int(y + h * 0.78)),
-                   QPoint(int(x + w * 0.44), int(y + h * 0.24)))
-        p.drawLine(QPoint(int(x + w * 0.68), int(y + h * 0.78)),
-                   QPoint(int(x + w * 0.68), int(y + h * 0.40)))
-        p.drawLine(QPoint(int(x + w * 0.14), int(y + h * 0.84)),
-                   QPoint(int(x + w * 0.80), int(y + h * 0.84)))
+        # 三根等宽圆头柱，不带基线：带基线时三条竖线在小尺寸下会被读成「山」。
+        bar_w = w * 0.16
+        for cx, top in ((0.22, 0.34), (0.42, 0.16), (0.62, 0.26)):
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
+            p.drawRoundedRect(
+                QRectF(x + w * cx, y + h * top,
+                       bar_w, y + h * 0.80 - (y + h * top)),
+                bar_w / 2.0, bar_w / 2.0)
     elif kind == "history":
         p.drawEllipse(QRectF(x + w * 0.18, y + h * 0.18, w * 0.64, h * 0.64))
         p.drawLine(QPoint(int(x + w * 0.50), int(y + h * 0.32)),
@@ -1376,13 +342,17 @@ def _draw_icon(p: QPainter, kind: str, r: QRectF, color: QColor):
         p.drawLine(QPoint(int(x + w * 0.50), int(y + h * 0.52)),
                    QPoint(int(x + w * 0.65), int(y + h * 0.62)))
     elif kind == "settings":
-        p.drawEllipse(QRectF(x + w * 0.33, y + h * 0.33, w * 0.34, h * 0.34))
-        for i in range(6):
-            a = i * math.pi / 3.0
-            p.drawLine(QPoint(int(x + w * 0.50 + math.cos(a) * w * 0.30),
-                              int(y + h * 0.50 + math.sin(a) * h * 0.30)),
-                       QPoint(int(x + w * 0.50 + math.cos(a) * w * 0.42),
-                              int(y + h * 0.50 + math.sin(a) * h * 0.42)))
+        # 三档推子：齿轮的辐条在 18px 下会被读成太阳，推子没有歧义。
+        knob = w * 0.075
+        for yy, xx in ((0.30, 0.38), (0.50, 0.64), (0.70, 0.46)):
+            p.drawLine(QPointF(x + w * 0.16, y + h * yy),
+                       QPointF(x + w * 0.84, y + h * yy))
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(x + w * xx, y + h * yy), knob, knob)
+            p.setPen(QPen(color, max(1.4, w * 0.085),
+                          Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
     elif kind == "mini":
         p.drawRoundedRect(QRectF(x + w * 0.16, y + h * 0.28, w * 0.68, h * 0.44), 3, 3)
         p.drawLine(QPoint(int(x + w * 0.50), int(y + h * 0.82)),
@@ -1395,17 +365,49 @@ def _draw_icon(p: QPainter, kind: str, r: QRectF, color: QColor):
             p.drawLine(QPoint(int(x + w * sx), int(y + h * sy)),
                        QPoint(int(x + w * dx), int(y + h * dy)))
     elif kind == "note":
-        p.drawLine(QPoint(int(x + w * 0.40), int(y + h * 0.28)),
-                   QPoint(int(x + w * 0.40), int(y + h * 0.70)))
-        p.drawLine(QPoint(int(x + w * 0.40), int(y + h * 0.28)),
-                   QPoint(int(x + w * 0.76), int(y + h * 0.22)))
-        p.setBrush(color)
+        # 单音符：实心符头 + 右侧符干 + 向下弯的小符尾。
+        # 早先是「细符干 + 向上折的一横 + 偏小的符头」，20px 下会被读成
+        # 一根弯折的铁丝（播放条 54px 小封面尤其明显）。
+        head_r = w * 0.135
         p.setPen(Qt.NoPen)
-        p.drawEllipse(QRectF(x + w * 0.20, y + h * 0.62, w * 0.26, h * 0.18))
+        p.setBrush(color)
+        p.drawEllipse(QPointF(x + w * 0.40, y + h * 0.69),
+                      head_r, head_r * 0.80)
+        stem_x = x + w * 0.515
+        p.setPen(QPen(color, max(1.4, w * 0.085),
+                      Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawLine(QPointF(stem_x, y + h * 0.69),
+                   QPointF(stem_x, y + h * 0.23))
+        flag = QPainterPath()
+        flag.moveTo(stem_x, y + h * 0.23)
+        flag.cubicTo(x + w * 0.70, y + h * 0.30,
+                     x + w * 0.75, y + h * 0.44,
+                     x + w * 0.65, y + h * 0.56)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(flag)
     p.restore()
 
 
+def _app_icon_pixmap(size: int) -> QPixmap:
+    """应用自己的品牌图标（icon.png），缺失时返回空图。
+
+    与 lyrics_overlay.make_app_icon() 同源，但这里要的是**位图**（QLabel
+    显示用），不是 QIcon。歌词覆盖层不能被 lyrics_view 在模块级 import
+    （会循环），所以在运行时惰性导入 —— 此时两个模块都已加载完毕。
+    """
+    try:
+        import lyrics_overlay as lo
+        icon = lo.make_app_icon()
+    except Exception:
+        return QPixmap()
+    if icon.isNull():
+        return QPixmap()
+    return icon.pixmap(size, size)
+
+
 def _icon(kind: str, color: str = INK, size: int = 18) -> QIcon:
+    # 2x 位图交给 Qt 自己缩：声明 devicePixelRatio(2) 后 QIcon.paint 只取到
+    # 左上角一块，播放/上一首的图形会被裁掉半个（2.0.13 实测）。
     pm = QPixmap(size * 2, size * 2)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
@@ -1414,37 +416,23 @@ def _icon(kind: str, color: str = INK, size: int = 18) -> QIcon:
     return QIcon(pm)
 
 
-class NavButton(QPushButton):
+class NavButton(lbw.GlassNavButton):
+    """侧栏导航项（LeiBox glass-tab-menu 的 Qt 版）。
+
+    自身只画图标+文字；选中块由 Sidebar 统一画，才能在条目之间滑动。
+    """
+
     def __init__(self, text: str, icon_kind: str, parent=None):
-        super().__init__(text, parent)
-        self.setCheckable(True)
-        self.setCursor(Qt.PointingHandCursor)
-        self._icon_kind = icon_kind
-        self._icon_color = "#b9c0cd"
-        self._icon_color_checked = "#ffffff"
-        self._update_icon()
-        self.setIconSize(QSize(18, 18))
-        self.setMinimumHeight(42)
+        super().__init__(text, icon_kind, parent)
         self.setObjectName("nav")
+        self.setMinimumHeight(44)
 
     def set_theme(self, theme):
-        self._icon_color = theme.text_muted
-        self._icon_color_checked = theme.text
-        self._update_icon()
-
-    def enterEvent(self, e):
-        if self._shadow is None:
-            shadow = QGraphicsDropShadowEffect(self)
-            shadow.setBlurRadius(24)
-            shadow.setOffset(0, 7)
-            shadow.setColor(QColor(0, 0, 0, 140))
-            self.setGraphicsEffect(shadow)
-            self._shadow = shadow
-        super().enterEvent(e)
+        super().set_theme(theme)
 
     def _update_icon(self):
-        color = self._icon_color_checked if self.isChecked() else self._icon_color
-        self.setIcon(_icon(self._icon_kind, color, 18))
+        # 图标改由 paintEvent 直接矢量绘制，不再维护位图 QIcon。
+        self.update()
 
 
 class _SizeGrip(QSizeGrip):
@@ -1456,10 +444,13 @@ class _SizeGrip(QSizeGrip):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
         self.setStyleSheet("background: transparent; border: none;")
-        self._dot = QColor(255, 255, 255, 92)
+        self._dot = tints.white(92)
 
     def set_theme(self, theme):
-        self._dot = QColor(theme.grip_dot)
+        # 三点手柄在浅色下用半透明墨点，别做成三颗黑芝麻
+        dot = _tc(theme.text_muted)
+        dot.setAlpha(120 if theme.appearance == "light" else 96)
+        self._dot = dot
         self.update()
 
     def paintEvent(self, event):
@@ -1468,7 +459,7 @@ class _SizeGrip(QSizeGrip):
         p.setPen(Qt.NoPen)
         p.setBrush(self._dot)
         for x, y in ((11, 5), (5, 11), (11, 11)):
-            p.drawEllipse(QPointF(x, y), 1.6, 1.6)
+            p.drawEllipse(QPointF(x, y), 1.3, 1.3)
         p.end()
 
 
@@ -1479,6 +470,7 @@ class TitleBar(QWidget):
     report_requested = Signal()
     settings_requested = Signal()
     mini_requested = Signal()
+    saver_requested = Signal()
 
     def __init__(self, tr, parent=None):
         super().__init__(parent)
@@ -1486,11 +478,26 @@ class TitleBar(QWidget):
         self._stats = {}
         self._drag = None
         self._theme = None
-        self.setFixedHeight(56)
+        self.setFixedHeight(52)
         self.setObjectName("titlebar")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 8, 12, 8)
+        lay.setContentsMargins(20, 6, 14, 6)
         lay.setSpacing(8)
+        # 左上角固定是「应用身份」：自己的图标 + 应用名，永远显示，不随页面
+        # 切换而变（2026-11-28 用户要求）。页面名降级成后面一条弱化的 crumb，
+        # 只作辅助信息，不再占据左上角。
+        self.app_icon = QLabel()
+        self.app_icon.setObjectName("appicon")
+        self.app_icon.setFixedSize(22, 22)
+        self.app_icon.setAlignment(Qt.AlignCenter)
+        self._apply_app_icon()
+        lay.addWidget(self.app_icon)
+        self.app_name = QLabel(tr("桌面歌词"))
+        self.app_name.setObjectName("appname")
+        lay.addWidget(self.app_name)
+        self.app_tag = QLabel("DESKTOP PLAYER")
+        self.app_tag.setObjectName("apptag")
+        lay.addWidget(self.app_tag)
         self.page_label = QLabel(tr("正在播放"))
         self.page_label.setObjectName("pagecrumb")
         lay.addWidget(self.page_label)
@@ -1498,7 +505,16 @@ class TitleBar(QWidget):
 
         self.quick_buttons = {}
 
-        b = IconButton(tr("迷你模式"))
+        b = ui_glass.GlassButton(tr("屏保模式"), variant=ui_glass.GLASS)
+        b.setObjectName("quick")
+        b.setCursor(Qt.PointingHandCursor)
+        b.setIcon(make_media_icon("saver", self._quick_color(), 16))
+        b.setIconSize(QSize(16, 16))
+        b.clicked.connect(self.saver_requested.emit)
+        lay.addWidget(b)
+        self.quick_buttons["saver"] = b
+
+        b = ui_glass.GlassButton(tr("迷你模式"), variant=ui_glass.GLASS)
         b.setObjectName("quick")
         b.setCursor(Qt.PointingHandCursor)
         b.setIcon(_icon("mini", self._quick_color(), 16))
@@ -1518,7 +534,7 @@ class TitleBar(QWidget):
             lay.addWidget(b)
 
     def _win_button(self, kind: str) -> QPushButton:
-        b = IconButton()
+        b = ui_glass.GlassButton(variant=ui_glass.GHOST)
         b.setObjectName("winclose" if kind == "close" else "winbtn")
         b.setFixedSize(34, 28)
         b.setCursor(Qt.PointingHandCursor)
@@ -1526,21 +542,45 @@ class TitleBar(QWidget):
         label = {"min": "最小化", "max": "最大化", "close": "关闭"}.get(kind, kind)
         b.setToolTip(self._tr(label))
         b.setAccessibleName(self._tr(label))
-        b.paintEvent = lambda e, w=b: self._paint_win(w)
         return b
 
     def _quick_color(self) -> str:
-        return self._theme.text_muted if self._theme is not None else "#c9cdd6"
+        return self._theme.text_secondary if self._theme is not None else ui_theme.VIEW_TEXT_DARK
+
+    def _apply_app_icon(self):
+        """把应用自己的品牌图标（icon.png）放进左上角的小方块。
+
+        22px 是极限了：icon.png 里带 wordmark，缩到 18px 以下文字会糊成
+        一团（实测）。所以这里保持 22px，并让方块本身跟着主题走。
+        """
+        pm = _app_icon_pixmap(22)
+        if pm.isNull():
+            # 拿不到 icon.png 时不要留一个空白方块，直接隐藏
+            self.app_icon.hide()
+            return
+        self.app_icon.setPixmap(pm)
+        self.app_icon.show()
 
     def set_theme(self, theme):
         self._theme = theme
+        # 快速模式按钮和窗口按钮一样必须跟着主题走：默认深色调色板
+        # (文字 #F3F0E9)，浅色玻璃底 rgba(255,255,255,.72) 上就是白上白。
+        self.quick_buttons["saver"].set_theme(theme)
+        self.quick_buttons["saver"].setIcon(
+            make_media_icon("saver", self._quick_color(), 16))
+        self.quick_buttons["saver"].update()
+        self.quick_buttons["mini"].set_theme(theme)
         self.quick_buttons["mini"].setIcon(
             _icon("mini", self._quick_color(), 16))
+        self.quick_buttons["mini"].update()
         for b in (self.b_min, self.b_max, self.b_close):
+            b.set_theme(theme)
             b.update()
 
     def retranslate(self):
+        self.app_name.setText(self._tr("桌面歌词"))
         self.page_label.setText(self._tr("正在播放"))
+        self.quick_buttons["saver"].setText(self._tr("屏保模式"))
         self.quick_buttons["mini"].setText(self._tr("迷你模式"))
         self._win_button_labels()
 
@@ -1550,35 +590,6 @@ class TitleBar(QWidget):
                              ("close", self.b_close)):
             button.setToolTip(self._tr(labels[kind]))
             button.setAccessibleName(self._tr(labels[kind]))
-
-    def _paint_win(self, b: QPushButton):
-        p = QPainter(b)
-        p.setRenderHint(QPainter.Antialiasing)
-        theme = self._theme
-        if b.underMouse():
-            if b.objectName() == "winclose":
-                p.setBrush(QColor(theme.danger if theme is not None else "#e45858"))
-            else:
-                p.setBrush(QColor(theme.surface_hover if theme is not None
-                                  else "rgba(28,32,38,18)"))
-            p.setPen(Qt.NoPen)
-            p.drawRoundedRect(b.rect().adjusted(1, 1, -1, -1), 7, 7)
-        if b.underMouse() and b.objectName() == "winclose":
-            col = QColor("#ffffff")
-        else:
-            col = QColor(theme.text_secondary if theme is not None else "#b6bcc7")
-        p.setPen(QPen(col, 1.35, Qt.SolidLine, Qt.RoundCap))
-        r = b.rect()
-        cx, cy = r.center().x(), r.center().y()
-        g = b.property("glyph")
-        if g == "min":
-            p.drawLine(cx - 5, cy + 3, cx + 5, cy + 3)
-        elif g == "max":
-            p.drawRoundedRect(QRectF(cx - 5, cy - 5, 10, 10), 1.5, 1.5)
-        else:
-            p.drawLine(cx - 5, cy - 5, cx + 5, cy + 5)
-            p.drawLine(cx + 5, cy - 5, cx - 5, cy + 5)
-        p.end()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -1608,33 +619,26 @@ class Sidebar(QWidget):
         self._status_key = "正在读取系统媒体"
         self._status_live = False
         self.setObjectName("sidebar")
-        self.setFixedWidth(248)
+        self.setFixedWidth(228)
+        self._panel_fill = None
+        self._panel_edge = None
+        self._divider = None
+        self._active_key = "now"
+        self._pill_y = None          # 选中块的当前 y（动画用）
+        self._pill_anim = QVariantAnimation(self)
+        self._pill_anim.setDuration(220)
+        self._pill_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._pill_anim.valueChanged.connect(self._set_pill_y)
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 18, 16, 16)
+        root.setContentsMargins(18, 22, 18, 20)
         root.setSpacing(8)
 
-        brand = QHBoxLayout()
-        brand.setSpacing(10)
-        mark = QLabel("◉")
-        mark.setObjectName("brandmark")
-        mark.setAlignment(Qt.AlignCenter)
-        mark.setFixedSize(36, 36)
-        brand.addWidget(mark)
-        col = QVBoxLayout()
-        col.setSpacing(0)
-        name = QLabel(tr("桌面歌词"))
-        name.setObjectName("brandname")
-        self.brand_name = name
-        sub = QLabel("DESKTOP PLAYER")
-        sub.setObjectName("brandsub")
-        col.addWidget(name)
-        col.addWidget(sub)
-        brand.addLayout(col)
-        brand.addStretch(1)
-        root.addLayout(brand)
-        root.addSpacing(8)
-
-        self.status = QLabel("●  " + tr("正在读取系统媒体"))
+        # 应用身份（图标 + 应用名 + 英文副标）统一放在标题栏左上角，永远
+        # 显示（2026-11-28 用户要求）。侧栏这里原本还有一份品牌块，现在会
+        # 和标题栏里的重复 40px —— 删掉它，侧栏从状态行开始。
+        # 状态行用 LeiBox「Dot 工作状态」的胶囊：三点呼吸 + 一句状态，
+        # 比原来「● + 文本」的裸标签更容易读成「此刻在做什么」。
+        self.status = lbw.DotStatus(tr("正在读取系统媒体"))
         self.status.setObjectName("sidestatus")
         root.addWidget(self.status)
         root.addSpacing(12)
@@ -1643,7 +647,7 @@ class Sidebar(QWidget):
         for key, text, icon_name in (
                 ("now", tr("正在播放"), "play"),
                 ("report", tr("听歌报告"), "report"),
-                ("history", tr("歌单"), "history"),
+                # ("history", tr("歌单"), "history"),
                 ("settings", tr("桌面歌词设置"), "settings")):
             b = NavButton(text, icon_name)
             b.clicked.connect(lambda _=False, k=key: self.nav_requested.emit(k))
@@ -1672,44 +676,96 @@ class Sidebar(QWidget):
         self.recent_host.hide()
         root.addWidget(self.recent_host)
         root.addStretch(1)
-
-        tip = QLabel(tr("听歌数据只保存在本机\n不会上传，也不会关联账号"))
-        tip.setObjectName("sidetip")
-        tip.setWordWrap(True)
-        root.addWidget(tip)
-        self.tip = tip
         self.set_active("now")
 
     def set_theme(self, theme):
+        # v3：侧栏不再是「窗里套的一块描边面板」，直接融入窗底。
+        # 面板描边 + 22px 圆角在浅色主题下会读成「框中框」；现在只靠
+        # 选中项的抬起面和留白来分区，右缘用一条 1px 分隔线（见 paintEvent）。
+        self._theme = theme
+        self._panel_fill = None
+        self._panel_edge = None
+        self._divider = _tc(theme.divider) if theme is not None else None
         for b in self.buttons.values():
             b.set_theme(theme)
+        if hasattr(self, "status"):
+            self.status.set_theme(theme)
+        self.update()
+
+    def _set_pill_y(self, v):
+        self._pill_y = float(v)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        btn = self.buttons.get(getattr(self, "_active_key", ""))
+        if btn is not None and self._pill_y is not None:
+            accent = (QColor(self._theme.accent_fill)
+                      if getattr(self, "_theme", None) is not None
+                      else QColor(ui_theme.VIEW_ACCENT_WARM))
+            # 悬停在选中项上把薄片再抬一档：选中项自己没有别的 hover 反馈，
+            # 不给的话鼠标划过去是「死的」。
+            lift = 1.16 if btn.underMouse() else 1.0
+            # 选中块严格贴住导航行：以前是写死的 6 / width-30，整块比按钮
+            # 左移 16px、右边还短 8px，图标就被推到了白块右侧，很别扭。
+            lbw.paint_nav_pill(p, QRectF(btn.x(), self._pill_y, btn.width(),
+                                         float(btn.height())), self._theme,
+                               accent, active=lift)
+        if self._divider is not None and self._divider.alpha() > 0:
+            p.setPen(QPen(self._divider, 1))
+            p.drawLine(QPointF(self.width() - 0.5, 18.0),
+                       QPointF(self.width() - 0.5, self.height() - 18.0))
+        p.end()
 
     def retranslate(self):
         labels = {"now": "正在播放", "report": "听歌报告",
-                  "history": "歌单", "settings": "桌面歌词设置"}
+                  "settings": "桌面歌词设置"}
         for key, label in labels.items():
-            self.buttons[key].setText(self._tr(label))
-        self.brand_name.setText(self._tr("桌面歌词"))
-        self.tip.setText(self._tr(
-            "听歌数据只保存在本机\n不会上传，也不会关联账号"))
+            button = self.buttons.get(key)
+            if button is not None:
+                button.setText(self._tr(label))
         self._apply_status()
 
     def _apply_status(self):
-        self.status.setText(("●  " if self._status_live else "○  ")
-                            + self._tr(self._status_key))
+        self.status.set_status(self._tr(self._status_key), self._status_live)
 
     def set_active(self, key: str):
+        self._active_key = key
         for k, b in self.buttons.items():
             b.setChecked(k == key)
             b._update_icon()
+        btn = self.buttons.get(key)
+        if btn is None:
+            return
+        target = float(btn.y())
+        if self._pill_y is None:
+            # 首次布局还没跑完，等一帧再落位（直接读 geometry 会拿到 0）
+            QTimer.singleShot(0, lambda: self._pill_to(self.buttons.get(key)))
+            return
+        self._pill_to(btn)
+
+    def _pill_to(self, btn):
+        if btn is None:
+            return
+        target = float(btn.y())
+        start = self._pill_y if self._pill_y is not None else target
+        if abs(target - start) < 0.5:
+            self._set_pill_y(target)
+            return
+        self._pill_anim.stop()
+        self._pill_anim.setStartValue(start)
+        self._pill_anim.setEndValue(target)
+        self._pill_anim.start()
 
     def set_status(self, text: str, live: bool = False):
+        # 60fps 心跳里每帧都调这里；文案没变就别重新 polish 样式
+        # （unpolish/polish 会触发整棵控件树的样式重算）。
+        if text == self._status_key and bool(live) == self._status_live:
+            return
         self._status_key = text
         self._status_live = bool(live)
         self._apply_status()
-        self.status.setProperty("live", "1" if live else "0")
-        self.status.style().unpolish(self.status)
-        self.status.style().polish(self.status)
 
     def set_recent(self, tracks):
         while self.recent_box.count():
@@ -1743,89 +799,175 @@ class StageBackdrop(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.accent = QColor("#ff7a4d")
+        self.accent = QColor(ui_theme.VIEW_ACCENT_WARM)
+        self.theme_accent = QColor(ui_theme.VIEW_ACCENT_WARM)
         self.cover = None
         self._base = QColor(STAGE)
-        self._scrim = QColor(7, 9, 12)
+        self._scrim = tints.STAGE_SCRIM
         self._dark = True
-        self._cover_cache_key = None
-        self._cover_cache_pix = None
+        self._immersive = False
+        self._wash_cache_key = None
+        self._wash_pix = None
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
+        # 四角圆角卡片外侧不绘制：不能再声明「整块不透明」，否则圆角处会留残影。
+        self.setAttribute(Qt.WA_OpaquePaintEvent, False)
 
     def set_theme(self, theme):
-        self._base = QColor(theme.bg)
-        dark = theme.appearance != "light"
-        self._dark = dark
-        # The lyric stage stays a deep listening surface in both appearances;
-        # white lyric text needs a near-opaque scrim to clear 4.5:1.
-        self._scrim = QColor(theme.surface_sunken if dark else theme.text)
+        # 浅色走暖白编辑排版，深色保留暖黑舞台；歌词配色在 _lyric_ink 里分档。
+        self._dark = theme.appearance == "dark"
+        self._base = tints.STAGE_BASE if self._dark else QColor(theme.bg)
+        self._scrim = tints.STAGE_SCRIM_WARM if self._dark else tints.white(0)
         self.update()
 
     def set_cover(self, cover):
         self.cover = cover
-        self._cover_cache_key = None
         self.update()
 
     def set_accent(self, color):
         self.accent = QColor(color)
         self.update()
 
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, self._base)
-        if self.cover is not None and not self.cover.isNull():
-            key = (self.cover.cacheKey(), w, h)
-            if self._cover_cache_key != key:
-                self._cover_cache_pix = self.cover.scaled(
-                    max(80, w), max(80, h), Qt.KeepAspectRatioByExpanding,
-                    Qt.SmoothTransformation)
-                self._cover_cache_key = key
-            scaled = self._cover_cache_pix
-            src = QRectF((scaled.width() - w) / 2.0,
-                         (scaled.height() - h) / 2.0, w, h)
-            p.setOpacity(0.22)
-            p.drawPixmap(QRectF(0, 0, w, h), scaled, src)
-            p.setOpacity(1.0)
-        wash = QRadialGradient(QPoint(int(w * 0.38), int(h * 0.42)),
-                               max(w, h) * 0.62)
-        c = QColor(self.accent)
-        c.setAlpha(54)
-        wash.setColorAt(0.0, c)
-        c2 = QColor(self.accent)
-        c2.setAlpha(0)
-        wash.setColorAt(1.0, c2)
-        p.fillRect(0, 0, w, h, wash)
-        shade = QLinearGradient(0, 0, 0, h)
-        c = QColor(self._scrim)
-        if self._dark:
-            alphas = (95, 120, 190)
-        else:
-            alphas = (206, 226, 244)
-        c.setAlpha(alphas[0])
-        shade.setColorAt(0.0, c)
-        c.setAlpha(alphas[1])
-        shade.setColorAt(0.52, c)
-        c.setAlpha(alphas[2])
-        shade.setColorAt(1.0, c)
-        p.fillRect(0, 0, w, h, shade)
-        if self._dark:
-            # 2-3% concentric grooves: a quiet vinyl signature in empty space.
-            p.setPen(QPen(QColor(255, 255, 255, 7), 1))
-            p.setBrush(Qt.NoBrush)
-            cx, cy = w * 0.26, h * 0.47
-            radius = 46
-            limit = max(w, h) * 0.72
-            while radius < limit:
-                p.drawEllipse(QPointF(cx, cy), radius, radius)
-                radius += 18
-        p.end()
+    def set_immersive(self, on: bool):
+        on = bool(on)
+        if on == self._immersive:
+            return
+        self._immersive = on
+        self._wash_cache_key = None
+        self.update()
 
+    def paintEvent(self, e):
+        pix = self.render_bg(self.width(), self.height())
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        # 舞台是一张内嵌的圆角卡片（与设置页/报告页同一层级关系）。
+        # 内嵌卡片：四角统一圆角，外侧露出一圈壳底（浅绿/白）。
+        _rr = QPainterPath()
+        _rr.addRoundedRect(QRectF(self.rect()), 16, 16)
+        p.setClipPath(_rr)
+        p.drawPixmap(0, 0, pix)
+        # 轨道与点阵（LeiBox cosmic-panels）：在封面染底之上叠一层极淡结构，
+        # 舞台不再是一整块纯色；alpha 很低，不跟歌词抢注意力。
+        leibox.paint_cosmic(p, QRectF(self.rect()), time.monotonic() * 0.35,
+                            self.accent, alpha=0.9)
+
+    def render_bg(self, w: int, h: int) -> QPixmap:
+        """渲染专辑纯色舞台背景，缓存后复用。"""
+        w, h = max(1, int(w)), max(1, int(h))
+        key = (w, h, round(self.devicePixelRatioF(), 2),
+               self.accent.rgb(), self._base.rgb(), self._scrim.rgb(),
+               self._dark, self._immersive)
+        if self._wash_cache_key != key or self._wash_pix is None:
+            self._wash_pix = self._render_wash(w, h)
+            self._wash_cache_key = key
+        return self._wash_pix
+
+    def _render_wash(self, w: int, h: int):
+        """舞台底：深色是「暖黑 + 封面光晕」，浅色交给 ui.stage.light_wash。
+
+        旧版把专辑主色整块铺满舞台：无歌时 accent 回落到默认浅蓝，于是
+        「蓝背景 + 棕色封面占位 + 棕色播放条」三块颜色互相打架。现在底色
+        固定、主色只以低透明度参与，任何封面取色都落在同一条视觉基线上。
+        """
+        dpr = max(1.0, self.devicePixelRatioF())
+        pix = QPixmap(int(w * dpr), int(h * dpr))
+        pix.setDevicePixelRatio(dpr)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        if not self._dark:
+            light_wash(p, w, h, self._base, QColor(self.accent))
+            p.end()
+            return pix
+
+        base = QLinearGradient(0, 0, w, h)
+        base.setColorAt(0.0, tints.STAGE_BASE_TOP)
+        base.setColorAt(0.46, tints.STAGE_BASE_MID)
+        base.setColorAt(1.0, tints.STAGE_BASE_BOTTOM)
+        p.fillRect(0, 0, w, h, base)
+
+        c = QColor(self.accent)
+        wash = QRadialGradient(QPointF(w * 0.29, h * 0.42),
+                               max(w, h) * 0.64)
+        wash.setColorAt(0.0, tints.with_alpha(c, 48))
+        wash.setColorAt(0.50, tints.with_alpha(c, 13))
+        wash.setColorAt(1.0, tints.with_alpha(c, 0))
+        p.fillRect(0, 0, w, h, wash)
+
+        halo = QRadialGradient(QPointF(w * 0.82, h * 0.30),
+                               max(w, h) * 0.40)
+        halo.setColorAt(0.0, tints.with_alpha(tints.STAGE_GLOW, 14))
+        halo.setColorAt(1.0, tints.with_alpha(tints.STAGE_GLOW, 0))
+        p.fillRect(0, 0, w, h, halo)
+
+        vignette = QRadialGradient(QPointF(w * 0.50, h * 0.46),
+                                   max(w, h) * 0.74)
+        vignette.setColorAt(0.0, tints.black(0))
+        vignette.setColorAt(0.66, tints.black(20))
+        vignette.setColorAt(1.0, tints.black(100))
+        p.fillRect(0, 0, w, h, vignette)
+
+        top = QLinearGradient(0, 0, 0, h * 0.22)
+        top.setColorAt(0.0, tints.black(40))
+        top.setColorAt(1.0, tints.black(0))
+        p.fillRect(QRectF(0, 0, w, h * 0.22), top)
+        bottom = QLinearGradient(0, h * 0.70, 0, h)
+        bottom.setColorAt(0.0, tints.black(0))
+        bottom.setColorAt(1.0, tints.black(104))
+        p.fillRect(QRectF(0, h * 0.70, w, h * 0.30), bottom)
+
+        if self._dark:
+            # 2-3% 同心唱片纹：围绕唱片的低调签名。透明度随半径衰减，
+            # 别让远处的圆弧变成横穿歌词区的生硬大圆；沉浸模式封面已隐藏，
+            # 圆心改到舞台中心，纹理仍像从内容里荡开的涟漪。
+            p.setBrush(Qt.NoBrush)
+            if self._immersive:
+                cx, cy = w * 0.5, h * 0.5
+            else:
+                cx, cy = w * 0.26, h * 0.47
+            radius = 46
+            limit = max(w, h) * 0.55
+            while radius < limit:
+                fade = max(0.0, 1.0 - radius / limit)
+                p.setPen(QPen(tints.white(int(round(6 * fade))), 1))
+                p.drawEllipse(QPointF(cx, cy), radius, radius)
+                radius += 16
+
+        # 细颗粒：大面积深色渐变最容易出现色带，一层 3% 噪点把它抹平。
+        p.drawTiledPixmap(QRectF(0, 0, w, h), self._grain_pixmap())
+        p.end()
+        return pix
+
+    _grain_tile = None
+
+    @classmethod
+    def _grain_pixmap(cls):
+        if cls._grain_tile is None:
+            import random
+
+            pm = QPixmap(96, 96)
+            pm.fill(Qt.transparent)
+            gp = QPainter(pm)
+            rng = random.Random(20261130)
+            for y in range(96):
+                for x in range(96):
+                    if rng.random() < 0.12:
+                        v = rng.randint(120, 255)
+                        gp.setPen(tints.gray(v, 9))
+                        gp.drawPoint(x, y)
+            gp.end()
+            cls._grain_tile = pm
+        return cls._grain_tile
 
 class LyricsCanvas(QWidget):
     seek_requested = Signal(float)
+
+    # ---- 手动滚动的时序常量 ----
+    SCROLL_RETURN_DELAY = 2.4   # 停手多久后滑回当前句（秒）
+    SCROLL_FOLLOW_TAU = 0.075   # 跟随/回弹的指数时间常数（秒，帧率无关）
+    SCROLL_FRICTION = 0.22      # 惯性速度衰减时间常数（秒）
+    SCROLL_NOTCH_UNITS = 120.0  # Windows 滚轮一格 = 120 angleDelta units
+    SCROLL_MIN_VEL = 0.05       # 低于此线速度（行/秒）不再惯性滑行
+    SCROLL_MAX_LINES_PER_FRAME = 0.6   # 单帧最多移动多少行（防瞬移）
 
     def __init__(self, tr, parent=None):
         super().__init__(parent)
@@ -1834,31 +976,349 @@ class LyricsCanvas(QWidget):
         self.trans = {}
         self.cur_idx = -1
         self.pos = 0.0
-        self.accent = QColor("#ff7a4d")
+        self.accent = QColor(ui_theme.VIEW_ACCENT_WARM)
+        self.theme_accent = QColor(ui_theme.VIEW_ACCENT_WARM)
         self.cover = None
         self.playing = False
         self.song = {}
         self.empty_message_key = "等待播放"
         self.empty_description_key = (
-            "在任意接入系统媒体控制的播放器中开始播放")
-        self._manual = 0.0
-        self._manual_until = 0.0
+            "在任意播放器中开始播放即可显示歌词")
+        # 滚动模型：_focus 是「锚点上那一行的小数行号」。
+        #   _follow=True  → 锚点跟着当前播放行走（听歌时的常态）
+        #   _follow=False → 用户手动滚动，锚点由 _focus_target 决定
+        # 用**行号**而不是像素做基准：滚动范围天然可夹（不会滚进空白），
+        # 换行时的位移也连续（原来按行号重排会整块跳一格）。
+        self._focus = 0.0
+        self._focus_target = 0.0
+        self._focus_vel = 0.0
+        self._follow = True
+        self._focus_snap = True       # 换歌/首帧：直接落位，不做滑动
+        self._last_input_t = 0.0
+        self._last_step_t = 0.0
+        self._last_anim_t = 0.0
+        self._reduce_motion = False
         self._line_h = 64.0
         self._cover_cache_key = None
         self._cover_cache_pix = None
         self.setMinimumHeight(280)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setAttribute(Qt.WA_NoSystemBackground, True)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        # 四角圆角卡片外侧不绘制：不能再声明「整块不透明」，否则圆角处会留残影。
+        self.setAttribute(Qt.WA_OpaquePaintEvent, False)
+        self._stage_bg_key = None
+        self._stage_bg_pix = None
         self._font_family = ""
         self._font_cache = {}
         self._content_rect = None
+        self._immersive = False
+        self._dark = True
+        self._bg = QColor(ui_theme.VIEW_STAGE_BG)
+        # 深色舞台默认就是暖棕，墨色跟着用暖白，避免冷灰在棕底上发青。
+        self._text = tints.STAGE_TEXT
+        self._text2 = tints.STAGE_TEXT2
+        self.backdrop = None
+        # 滚动动画的专用时钟：只在有动画时跑（settled 就停表），与主窗口的
+        # 刷新节奏解耦 —— 主窗口在非播放页只有 90ms 一拍，靠它驱动滚动会顿。
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._anim_tick)
+        # 手动滚动停手后，_anim_timer 在弹簧到位时会先停；单靠它永远等不到
+        # SCROLL_RETURN_DELAY，_follow 会一直保持 False（歌词从此不再跟随）。
+        self._follow_timer = QTimer(self)
+        self._follow_timer.setSingleShot(True)
+        self._follow_timer.timeout.connect(self._resume_follow)
+        # 空状态呼吸：只在「没有歌词且画布可见」时跑，50ms 只重绘一个圆盘，
+        # 开销可以忽略，但能让等待播放的静止画面有生命感。
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setInterval(80)
+        self._idle_timer.timeout.connect(self._idle_tick)
+        self._idle_clock = time.monotonic()
+
+    def _idle_tick(self):
+        if self.lines or not self.isVisible():
+            self._idle_timer.stop()
+            return
+        self.update()
+
+    def _ensure_idle_anim(self):
+        if self.lines:
+            self._idle_timer.stop()
+        elif self.isVisible() and not self._idle_timer.isActive():
+            self._idle_clock = time.monotonic()
+            self._idle_timer.start()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._ensure_idle_anim()
+
+    def hideEvent(self, e):
+        self._idle_timer.stop()
+        super().hideEvent(e)
+
+    def _schedule_follow_resume(self):
+        self._follow_timer.start(int(self.SCROLL_RETURN_DELAY * 1000) + 40)
+
+    def _resume_follow(self):
+        if self._follow or not self._last_input_t:
+            return
+        if time.monotonic() - self._last_input_t < self.SCROLL_RETURN_DELAY - 0.05:
+            self._schedule_follow_resume()
+            return
+        self._follow = True
+        self._focus_vel = 0.0
+        self._focus_target = float(max(0, self.cur_idx))
+        self._ensure_anim()
+
+    # ---------------- 滚动模型 ----------------
+
+    def _anchor_ratio(self) -> float:
+        """锚点在歌词区里的相对高度：普通态偏上，沉浸态居中。"""
+        return 0.42 if self._immersive else 0.20
+
+    def _focus_limits(self) -> tuple:
+        """可滚动范围（焦点行号）：[0, 末行]。
+
+        焦点 = 锚点上那一行的小数行号。夹到 [0, n-1] 保证「锚点永远落在
+        一句真实的歌词上」—— 旧实现没有夹取，往上滚可以一直滚到整屏空白。
+        """
+        n = len(self.lines)
+        if n <= 0:
+            return 0.0, 0.0
+        return 0.0, float(n - 1)
+
+    def _anchor_effective(self, focus: float, h: float = None) -> float:
+        """锚点实际落在内容区的哪个 y。
+
+        锚点默认在 20%（沉浸态 42%），但歌词不够长时下方会空一大块。
+        这里把锚点夹到「最后一行贴着视口底 / 第一行贴着视口顶」之间，
+        于是：往歌尾滚，最后一句会停在底部；往歌头滚，第一句会停在顶部；
+        中间段落保持「当前句在上方 1/5 处」的聚光灯布局。
+        """
+        n = len(self.lines)
+        if n <= 0:
+            return 0.0
+        if h is None:
+            h = self._content_h()
+        desired = h * self._anchor_ratio()
+        # 行框（当前行含 30px 上伸部）必须完整落在视口里：
+        # 末行留出当前行下伸空间，首行留出当前行上伸的 30px，避免首末句被裁。
+        lower = h - (n - 1 - focus) * self._line_h
+        upper = focus * self._line_h
+        if focus >= n - 1:
+            lower -= 34.0
+        if focus <= 0:
+            upper += 30.0
+        if lower > upper:
+            return desired        # 歌词比视口还短：居中即可
+        return max(lower, min(upper, desired))
+
+    def _content_h(self) -> float:
+        if self._content_rect is not None:
+            return float(self._content_rect[3])
+        return float(self.height())
+
+    def _clamp_focus(self, value: float) -> float:
+        lo, hi = self._focus_limits()
+        if lo > hi:
+            lo, hi = hi, lo
+        return max(lo, min(hi, value))
+
+    def _ensure_anim(self):
+        """有未完成的动画就把 16ms 时钟拉起来，settled 后自动停。"""
+        if not self._anim_timer.isActive():
+            # 表停了很久再启动时，_last_anim_t 是陈的：第一拍按固定 16ms 算，
+            # 否则会按「停表时长」跳一大步（看着像瞬移）。
+            self._last_anim_t = 0.0
+            self._anim_timer.start()
+
+    def _anim_tick(self, dt=None):
+        """滚动动画的一拍：惯性衰减 → 弹簧追目标 → 需要时回到跟随。
+
+        帧率无关：位移用「距上次一拍的秒数」算，不看这一帧渲染了多久。
+        以前衰减写在 paintEvent 里（``self._manual *= 0.86``），高刷屏和
+        60Hz 屏的回弹速度完全不一样，而且是一格一格的硬跳。
+
+        dt 可外部传入（测试用），默认按真实时钟算。
+        """
+        now = time.monotonic()
+        if dt is None:
+            dt = 0.016
+            if self._last_anim_t:
+                dt = max(0.0, min(0.05, now - self._last_anim_t))
+        self._last_anim_t = now
+
+        # 1) 惯性：松手后继续滑行，速度按指数衰减（只触控板有）
+        if abs(self._focus_vel) > self.SCROLL_MIN_VEL:
+            self._focus_target += self._focus_vel * dt
+            self._focus_vel *= pow(2.0, -dt / self.SCROLL_FRICTION)
+        else:
+            self._focus_vel = 0.0
+
+        # 2) 停手够久 ⇒ 回到「跟随当前句」
+        if (not self._follow and self._last_input_t
+                and now - self._last_input_t > self.SCROLL_RETURN_DELAY):
+            self._follow = True
+            self._focus_vel = 0.0
+        if self._follow:
+            self._focus_target = float(max(0, self.cur_idx))
+
+        self._focus_target = self._clamp_focus(self._focus_target)
+
+        # 3) 弹簧逼近目标：位置连续，不跳格
+        if self._reduce_motion:
+            self._focus = self._focus_target
+        else:
+            k = 1.0 - pow(2.0, -dt / self.SCROLL_FOLLOW_TAU)
+            step = (self._focus_target - self._focus) * k
+            # 单帧位移上限：seek 跳很远时也不许一帧硬跳（那会看着像瞬移）
+            limit = self.SCROLL_MAX_LINES_PER_FRAME
+            if step > limit:
+                step = limit
+            elif step < -limit:
+                step = -limit
+            self._focus += step
+
+        if (abs(self._focus - self._focus_target) < 0.004
+                and abs(self._focus_vel) <= self.SCROLL_MIN_VEL):
+            self._focus = self._focus_target
+            self._focus_vel = 0.0
+            self._anim_timer.stop()
+        self.update()
+
+    def set_reduce_motion(self, enabled: bool):
+        """「减少动态效果」开启时：滚动直接落位，不做惯性与回弹。"""
+        self._reduce_motion = bool(enabled)
+        if self._reduce_motion:
+            self._focus = self._focus_target
+            self._focus_vel = 0.0
+            self._anim_timer.stop()
 
     def set_content_rect(self, x, y, w, h):
         self._content_rect = (int(x), int(y), max(1, int(w)), max(1, int(h)))
         self.update()
+
+    def set_backdrop(self, backdrop):
+        """让歌词面板直接持有舞台背景渲染器。
+
+        歌词面板不透明且覆盖整个舞台：滚动时只重绘歌词文本，舞台背景
+        由缓存位图直接贴上，不再触发父舞台整块重绘（原来透明歌词层会
+        迫使 Qt 每帧重画整屏背景，是上下滑动卡顿的主因）。
+        """
+        self.backdrop = backdrop
+        self._stage_bg_key = None
+        self._stage_bg_pix = None
+        self.update()
+
+    def _paint_stage_bg(self, p: QPainter):
+        if self.backdrop is None:
+            return
+        w, h = self.width(), self.height()
+        key = (w, h, round(self.devicePixelRatioF(), 2),
+               self.accent.rgb(), self.backdrop.accent.rgb(),
+               self.backdrop._immersive)
+        if self._stage_bg_key != key or self._stage_bg_pix is None \
+                or self._stage_bg_pix.width() != w \
+                or self._stage_bg_pix.height() != h:
+            self._stage_bg_pix = self.backdrop.render_bg(w, h)
+            self._stage_bg_key = key
+        p.drawPixmap(0, 0, self._stage_bg_pix)
+
+    def set_immersive(self, on: bool):
+        on = bool(on)
+        if on == getattr(self, "_immersive", False):
+            return
+        self._immersive = on
+        self._line_h = 96.0 if on else 64.0
+        # 沉浸切换会改变舞台背景（刻痕圆心移动），背景位图要重渲。
+        self._stage_bg_key = None
+        self.update()
+
+    def set_theme(self, theme):
+        # 浅色主题：歌词落在暖白纸面，用主题墨色；深色保持深底可读配色。
+        self._dark = theme.appearance == "dark"
+        self._bg = tints.STAGE_BASE if self._dark else QColor(theme.bg)
+        self._text = tints.STAGE_TEXT if self._dark else QColor(theme.text)
+        self._text2 = tints.STAGE_TEXT2 if self._dark else QColor(theme.text_secondary)
+        self.accent = _tc(theme.accent_fill)
+        self.theme_accent = _tc(theme.accent_fill)
+        self._accent_text = _tc(theme.accent_fill)
+        self._stage_bg_key = None
+        self.update()
+
+    def _readable_accent(self, color: QColor) -> QColor:
+        """Cover-derived accent must stay legible on the light stage.
+
+        A pastel album cover can hand us a salmon accent, which only reaches 2.6:1 on
+        the pale pink wash — the karaoke line then reads as a ghost. Dark
+        appearances keep the raw colour because a bright accent on near-black
+        is already above 6:1.
+        """
+        if self._dark:
+            base = QColor(color)
+            if ui_theme.contrast_ratio(base, self._bg) >= 4.5:
+                return base
+            # 封面色偶有偏暗（暗红 / 深棕），直接拿来当深色高亮会比未唱行还难看清；
+            # 朝白色提亮、保住色相，够 4.5:1 就停。
+            for step in range(1, 13):
+                t = step / 12.0
+                mix = QColor(
+                    int(round(base.red() * (1 - t) + 255 * t)),
+                    int(round(base.green() * (1 - t) + 255 * t)),
+                    int(round(base.blue() * (1 - t) + 255 * t)))
+                if ui_theme.contrast_ratio(mix, self._bg) >= 4.5:
+                    return mix
+            return QColor(ui_theme.VIEW_WHITE)
+        # 浅色不要直接把封面色一路混黑（会变成脏棕色），而是朝主题的
+        # 深主色收，保住色相，够 4.5:1 就停。
+        target = QColor(getattr(self, "_accent_text", ui_theme.VIEW_ACCENT_TEXT_FALLBACK))
+        # 先从 45% 起混，别让封面色一路原样压到 4.5:1 才变成暗棕。
+        for step in range(5, 13):
+            t = step / 12.0
+            mix = QColor(
+                int(round(color.red() * (1 - t) + target.red() * t)),
+                int(round(color.green() * (1 - t) + target.green() * t)),
+                int(round(color.blue() * (1 - t) + target.blue() * t)))
+            if ui_theme.contrast_ratio(mix, self._bg) >= 4.5:
+                return mix
+        return target
+
+    def _dim_alpha(self, dist: int) -> int:
+        """Opacity for a non-current lyric line.
+
+        Dark keeps the 150→46 falloff that fades lines into the stage. Light
+        needs a much higher floor: 46/255 of dark ink on a pale wash is
+        ~1.5:1, i.e. invisible. The light curve stays above 3:1 for five
+        lines out.
+        """
+        if self._dark:
+            return max(72, 158 - abs(dist) * 9)
+        return max(145, 168 - abs(dist) * 10)
+
+    def _ghost_ink(self) -> QColor:
+        """Un-sung part of the current line: 3:1-ish, never dimmer than the wash."""
+        return self._lyric_ink(124 if self._dark else 150)
+
+    def _trans_ink(self, alpha: int) -> QColor:
+        """Translation colour for the current appearance.
+
+        Was a hard-coded light grey (206,209,215), which is invisible on a
+        light stage (1.05–1.11:1). Light now uses the secondary text token
+        and never drops below 200/255.
+        """
+        if self._dark:
+            return tints.with_alpha(tints.STAGE_TEXT3, max(180, alpha - 10))
+        color = QColor(self._text2)
+        color.setAlpha(min(255, max(210, alpha + 40)))
+        return color
+
+    def _lyric_ink(self, alpha=255, secondary=False):
+        if self._dark:
+            color = tints.STAGE_TEXT2 if secondary else tints.STAGE_TEXT
+        else:
+            color = QColor(self._text2 if secondary else self._text)
+        color.setAlpha(int(alpha))
+        return color
 
     def set_lyrics(self, lines, trans, song=None, *, empty_message_key=None,
                    empty_description_key=None):
@@ -1866,11 +1326,17 @@ class LyricsCanvas(QWidget):
         self.trans = dict(trans or {})
         self.song = dict(song or self.song or {})
         self.cur_idx = -1
-        self._manual = 0.0
+        # 换歌 ⇒ 复位滚动状态（否则新歌会继承上一首的滚动位置）
+        self._focus = 0.0
+        self._focus_target = 0.0
+        self._focus_vel = 0.0
+        self._follow = True
+        self._focus_snap = True
         self.empty_message_key = empty_message_key or "等待播放"
         self.empty_description_key = (
             empty_description_key
-            or "在任意接入系统媒体控制的播放器中开始播放")
+            or "在任意播放器中开始播放即可显示歌词")
+        self._ensure_idle_anim()
         self.update()
 
     def set_playback(self, pos, cur_idx, playing, accent=None, cover=None,
@@ -1879,7 +1345,7 @@ class LyricsCanvas(QWidget):
         self.cur_idx = int(cur_idx)
         self.playing = bool(playing)
         if accent is not None:
-            self.accent = QColor(accent)
+            self.accent = self._readable_accent(QColor(accent))
         if cover is not None:
             self.cover = cover
             self._cover_cache_key = None
@@ -1888,6 +1354,24 @@ class LyricsCanvas(QWidget):
         if font_family and font_family != self._font_family:
             self._font_family = font_family
             self._font_cache.clear()
+        # 兜底：即使跟随恢复定时器没赶上（例如主窗口刚从后台恢复），
+        # 只要停手超过阈值，下一次播放心跳就重新贴回当前句。
+        if (not self._follow and self._last_input_t
+                and time.monotonic() - self._last_input_t
+                >= self.SCROLL_RETURN_DELAY):
+            self._follow = True
+            self._focus_vel = 0.0
+            self._follow_timer.stop()
+        # 跟随模式：锚点跟着当前行走。**用弹簧追**，不要直接赋值 ——
+        # 直接赋值会让整块歌词在换行瞬间硬跳一格（原来就是这样）。
+        if self._follow:
+            self._focus_target = float(max(0, self.cur_idx))
+            if self._focus_snap or self._reduce_motion:
+                # 换歌/首帧/减少动态效果：直接落位
+                self._focus = self._focus_target
+                self._focus_snap = False
+            elif abs(self._focus - self._focus_target) > 0.001:
+                self._ensure_anim()
         self.update()
 
     def _font(self, px: int, bold: bool = False) -> QFont:
@@ -1901,9 +1385,53 @@ class LyricsCanvas(QWidget):
         return f
 
     def wheelEvent(self, e):
-        self._manual -= e.angleDelta().y() * 0.42
-        self._manual_until = time.monotonic() + 4.0
-        self.update()
+        """滚轮/触控板：手动浏览歌词。
+
+        两条关键修正：
+        1) **方向**：滚轮向上（angleDelta.y() > 0）应该往**过去**看。
+           旧代码是 ``_manual -= delta``，而 _manual 是「往下加」的，
+           实际把上下滚反了 —— 往下滚看到的是过去的歌词。
+        2) **触控板**：精确式触控板只给 pixelDelta（angleDelta 为 0），
+           旧代码只看 angleDelta，触控板在部分驱动下完全不动。两条都取，
+           pixelDelta 优先（它才是高分辨率的真实位移）。
+
+        触控板（pixelDelta）额外带惯性：松手后继续滑行再缓缓停下；
+        鼠标滚轮是离散的，不给惯性，用弹簧到位即可。
+        """
+        if not self.lines:
+            return
+        pixels = e.pixelDelta().y()
+        angle = e.angleDelta().y()
+        if not pixels and not angle:
+            return
+        now = time.monotonic()
+        if pixels:
+            step_lines = pixels / self._line_h
+        else:
+            # 120 units ≈ Windows 滚轮一格；一格走 3 行歌词
+            step_lines = (angle / self.SCROLL_NOTCH_UNITS) * 3.0
+        # 向上滚（delta > 0）→ 往过去看 → 焦点行号变小
+        self._focus_target = self._clamp_focus(self._focus_target - step_lines)
+        self._follow = False
+        self._last_input_t = now
+        self._schedule_follow_resume()
+        # 触控板惯性：用连续两次事件的位移/间隔估速度
+        if pixels and self._last_step_t:
+            dt = now - self._last_step_t
+            if 0.001 < dt < 0.2:
+                inst = -step_lines / dt          # 行/秒，负=往过去
+                self._focus_vel = (self._focus_vel * 0.4 + inst * 0.6)
+        else:
+            self._focus_vel = 0.0
+        self._last_step_t = now
+        if self._reduce_motion:
+            # 减少动态效果：直接落位，不做弹簧/惯性
+            self._focus = self._focus_target
+            self._focus_vel = 0.0
+            self._anim_timer.stop()
+        else:
+            self._ensure_anim()
+        e.accept()
 
     def mouseReleaseEvent(self, e):
         if e.button() != Qt.LeftButton or not self.lines:
@@ -1919,22 +1447,41 @@ class LyricsCanvas(QWidget):
         return self._content_rect
 
     def _index_at(self, y: float, content_h: float | None = None) -> int:
-        base = float(content_h or self.height()) * 0.20
-        idx = int(round((y - base) / self._line_h)) + self.cur_idx
+        """把内容区里的 y 坐标换算成歌词行号。
+
+        旧实现用 ``content_h * 0.20`` + cur_idx 反推，既没考虑沉浸模式
+        的 0.42 锚点，也没考虑用户手动滚动后的偏移 —— 手动滚过之后
+        点某一行，跳到的是**另一行**。现在和绘制共用同一套几何。
+        """
+        h = float(content_h) if content_h is not None else self._content_h()
+        anchor_y = self._anchor_effective(self._focus, h)
+        idx = int(round(self._focus + (y - anchor_y) / self._line_h))
         return max(0, min(len(self.lines) - 1, idx))
 
     def _line_fraction(self, idx: int) -> float:
         if idx < 0 or idx >= len(self.lines):
             return 0.0
         t0 = float(self.lines[idx][0])
-        t1 = (float(self.lines[idx + 1][0]) if idx + 1 < len(self.lines)
-              else t0 + max(4.0, float(self.song.get("duration") or 8.0)))
+        if idx + 1 < len(self.lines):
+            t1 = float(self.lines[idx + 1][0])
+        else:
+            # 最后一句没有“下一句”可参考：按 8 秒唱完，并夹在歌曲结束前。
+            # 旧实现把整首时长加到 t0 上，末句高亮会慢到肉眼以为卡住。
+            end = float(self.song.get("duration") or 0.0)
+            t1 = min(t0 + 8.0, end) if end > t0 else t0 + 8.0
         return max(0.0, min(1.0, (self.pos - t0) / max(0.35, t1 - t0)))
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
+        # 舞台是一张内嵌的圆角卡片（与设置页/报告页同一层级关系）。
+        # 内嵌卡片：四角统一圆角，外侧露出一圈壳底（浅绿/白）。
+        _rr = QPainterPath()
+        _rr.addRoundedRect(QRectF(self.rect()), 16, 16)
+        p.setClipPath(_rr)
+        # 舞台背景先整块铺好（缓存位图，直接贴），滚动重绘时不再碰父舞台。
+        self._paint_stage_bg(p)
         cx, cy, cw, ch = self._content_geometry()
         p.save()
         p.setClipRect(QRectF(cx, cy, cw, ch))
@@ -1947,49 +1494,88 @@ class LyricsCanvas(QWidget):
             p.end()
             return
 
-        if time.monotonic() > self._manual_until:
-            self._manual *= 0.86
-            if abs(self._manual) < 0.5:
-                self._manual = 0.0
-
         # The now-playing layout puts the active line near the upper quarter,
         # like a desktop player's lyric pane, not in the vertical centre.
-        base = h * 0.20 + self._manual
+        # Immersive mode is the opposite: centre the block and scale it up.
+        # h 是内容区高度（不是整个控件），锚点与点选换算都用它，保证一致。
+        anchor_y = self._anchor_effective(self._focus, h)
+        focus = self._focus
 
-        first = max(0, self.cur_idx - 2)
-        last = min(len(self.lines), self.cur_idx + 6)
+        # 画「焦点行」上下够覆盖视口的整段歌词。旧代码固定只画
+        # cur_idx-2 .. cur_idx+6 —— 用户手动滚出去以后，上下都是空白，
+        # 看着像「滚不动」。
+        above = anchor_y / self._line_h
+        below = (h - anchor_y) / self._line_h
+        first = max(0, int(focus - above) - 1)
+        last = min(len(self.lines), int(focus + below) + 2)
         for i in range(first, last):
-            dist = i - self.cur_idx
-            y = base + dist * self._line_h
+            dist = i - focus
+            y = anchor_y + dist * self._line_h
             if y < -40 or y > h + 40:
                 continue
             text = str(self.lines[i][1] or "")
             if not text.strip():
                 continue
-            current = (i == self.cur_idx)
+            # 前奏期 cur_idx 还是 -1：第一句仍按当前行的大字号占位（未唱态），
+            # 与桌面歌词条一致，否则首句会先以普通行小字出现、开唱时突然放大。
+            current = (i == self.cur_idx) or (self.cur_idx < 0 and i == 0)
             if current:
                 self._paint_current(p, text, i, y, w)
-            else:
-                alpha = max(46, 150 - abs(dist) * 20)
-                f = self._font(20 if abs(dist) <= 2 else 17, bold=False)
+            elif self._immersive:
+                alpha = self._edge_alpha(self._dim_alpha(dist), y, 22.0, h)
+                f = self._font(26, bold=False)
                 p.setFont(f)
-                p.setPen(QColor(238, 239, 242, alpha))
+                p.setPen(self._lyric_ink(alpha))
                 fm = QFontMetrics(f)
-                p.drawText(QRectF(24, y - 16, w - 48, 32),
-                           Qt.AlignLeft | Qt.AlignVCenter,
+                p.drawText(QRectF(0, y - 22, w, 44),
+                           Qt.AlignHCenter | Qt.AlignVCenter,
+                           fm.elidedText(text, Qt.ElideRight, max(120, w - 80)))
+                tr = self.trans.get(i, "")
+                if tr and abs(dist) <= 1:
+                    tf = self._font(16)
+                    p.setFont(tf)
+                    p.setPen(self._trans_ink(alpha))
+                    fm2 = QFontMetrics(tf)
+                    p.drawText(QRectF(0, y + 26, w, 24),
+                               Qt.AlignHCenter | Qt.AlignVCenter,
+                               fm2.elidedText(tr, Qt.ElideRight, max(120, w - 80)))
+            else:
+                alpha = self._edge_alpha(self._dim_alpha(dist), y, 16.0, h)
+                f = self._font(20, bold=False)
+                p.setFont(f)
+                p.setPen(self._lyric_ink(alpha))
+                fm = QFontMetrics(f)
+                p.drawText(QRectF(0, y - 16, w, 32),
+                           Qt.AlignHCenter | Qt.AlignVCenter,
                            fm.elidedText(text, Qt.ElideRight, max(80, w - 48)))
                 tr = self.trans.get(i, "")
                 if tr and abs(dist) <= 1:
                     tf = self._font(13)
                     p.setFont(tf)
-                    p.setPen(QColor(206, 209, 215, max(38, alpha - 60)))
+                    p.setPen(self._trans_ink(alpha))
                     fm2 = QFontMetrics(tf)
-                    p.drawText(QRectF(24, y + 20, w - 48, 20),
-                               Qt.AlignLeft | Qt.AlignVCenter,
+                    p.drawText(QRectF(0, y + 20, w, 20),
+                               Qt.AlignHCenter | Qt.AlignVCenter,
                                fm2.elidedText(tr, Qt.ElideRight, max(80, w - 48)))
 
         p.restore()
         p.end()
+
+    def _edge_alpha(self, alpha: int, y: float, half_h: float, h: float) -> int:
+        return int(round(alpha * self._edge_fade(y, half_h, h)))
+
+    def _edge_fade(self, y: float, half_h: float, h: float) -> float:
+        """贴边行的文字透明度系数（0~1）。
+
+        早先的做法是在内容区上下沿盖一条底色渐变蒙版，但它要 copy 舞台底图再
+        改 alpha，实际会在窗口上开出一条真正的透明带（别的应用窗口直接透出来，
+        歌词也看不见）。这里改成只降**文字**的透明度：背景一个像素都不动，
+        被切到边缘的那些行自然淡出。
+        """
+        fade = 44.0
+        top = max(0.0, (y - half_h) / fade)
+        bottom = max(0.0, (h - (y + half_h)) / fade)
+        return min(1.0, top, bottom)
 
     def _translation_rect(self, y: float, w: float) -> QRectF:
         """Keep the current-line translation clear of the next lyric box.
@@ -1998,9 +1584,51 @@ class LyricsCanvas(QWidget):
         ``next_y - 16`` with ``_line_h == 64``). The translation therefore has
         to end at ``y + 46`` so there is a 2px visual gap.
         """
-        return QRectF(24, y + 24, w - 48, 22)
+        return QRectF(0, y + 24, w, 22)
 
     def _paint_current(self, p, text, idx, y, w):
+        # 语音浮光（LeiBox voice-glow）：当前行后面铺一层从底部升起的柔光，
+        # 在唱的强度 1.0、暂停 0.35，跟歌词进度一起呼吸。alpha 很低，
+        # 只把「这一行在唱」这件事做得有形状。
+        try:
+            _level = 1.0 if getattr(self, "_playing", True) else 0.35
+            leibox.paint_voice_glow(p, QRectF(0, y - 18, w, 86), self.accent,
+                                    _level, alpha=1.0)
+        except Exception:
+            pass
+        if self._immersive:
+            limit = max(200.0, w - 120)
+            size = 58
+            while size > 30:
+                fm = QFontMetrics(self._font(size, bold=True))
+                if fm.horizontalAdvance(text) <= limit:
+                    break
+                size -= 2
+            f = self._font(size, bold=True)
+            fm = QFontMetrics(f)
+            shown = fm.elidedText(text, Qt.ElideRight, limit)
+            rect = QRectF(0, y - 46, w, 92)
+            p.setFont(f)
+            p.setPen(self._ghost_ink())
+            p.drawText(rect, Qt.AlignCenter, shown)
+            frac = self._line_fraction(idx)
+            if frac > 0.0:
+                txt_w = fm.horizontalAdvance(shown)
+                left = max(0.0, (w - txt_w) / 2.0)
+                p.save()
+                p.setClipRect(QRectF(left, rect.top(), txt_w * frac, rect.height()))
+                p.setPen(self.accent)
+                p.drawText(rect, Qt.AlignCenter, shown)
+                p.restore()
+            tr = self.trans.get(idx, "")
+            if tr:
+                tf = self._font(18)
+                p.setFont(tf)
+                p.setPen(self._trans_ink(170))
+                fm2 = QFontMetrics(tf)
+                p.drawText(QRectF(0, y + 34, w, 26), Qt.AlignCenter,
+                           fm2.elidedText(tr, Qt.ElideRight, max(120, w - 120)))
+            return
         limit = max(160.0, w - 48)
         size = 34
         while size > 22:
@@ -2012,43 +1640,106 @@ class LyricsCanvas(QWidget):
         fm = QFontMetrics(f)
         shown = fm.elidedText(text, Qt.ElideRight, limit)
         rect_h = 62 if size >= 30 else 54
-        rect = QRectF(24, y - 30, w - 48, rect_h)
+        rect = QRectF(0, y - 30, w, rect_h)
         p.setFont(f)
-        p.setPen(QColor(245, 246, 248, 84))
-        p.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, shown)
+        p.setPen(self._ghost_ink())
+        p.drawText(rect, Qt.AlignHCenter | Qt.AlignVCenter, shown)
         frac = self._line_fraction(idx)
         if frac > 0.0:
             p.save()
-            p.setClipRect(QRectF(rect.left(), rect.top(),
-                                 fm.horizontalAdvance(shown) * frac, rect.height()))
+            txt_w = fm.horizontalAdvance(shown)
+            txt_left = rect.center().x() - txt_w / 2.0
+            p.setClipRect(QRectF(txt_left, rect.top(), txt_w * frac, rect.height()))
             p.setPen(self.accent)
-            p.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, shown)
+            p.drawText(rect, Qt.AlignHCenter | Qt.AlignVCenter, shown)
             p.restore()
         tr = self.trans.get(idx, "")
         if tr:
             tf = self._font(14)
             p.setFont(tf)
-            p.setPen(QColor(215, 218, 224, 170))
+            p.setPen(self._trans_ink(170))
             fm2 = QFontMetrics(tf)
             p.drawText(self._translation_rect(y, w),
-                       Qt.AlignLeft | Qt.AlignVCenter,
+                       Qt.AlignHCenter | Qt.AlignVCenter,
                        fm2.elidedText(tr, Qt.ElideRight, max(80, w - 48)))
 
     def _paint_empty(self, p, w, h):
-        cy = h * 0.40
-        p.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        """Idle stage: a breathing glass disc, one title, one hint.
+
+        空状态只保留一颗会呼吸的玻璃圆盘：圆盘与音符以 4.2s / 5.6s 两个
+        周期轻微浮动，标题下方一条主色渐变短线收住视线。没有卡片边框，
+        因为这块舞台本身就是一张大留白。
+        """
+        cx = w / 2.0
+        cy = h * 0.36
+        now = time.monotonic() - self._idle_clock
+        pulse = 0.5 + 0.5 * math.sin(
+            now * (2.0 * math.pi / 4.2) - math.pi / 2.0)
+        float_y = math.sin(now * (2.0 * math.pi / 5.6)) * 2.4
+        disc = 124.0 + pulse * 1.6
+        disc_cy = cy + float_y
+        # 中性暖白光晕：不跟主题 accent 走，避免浅色主题的绿色强调色
+        # 在暖棕舞台上泛出一圈绿光。
+        glow = QRadialGradient(QPointF(cx, disc_cy), disc * 1.45)
+        glow.setColorAt(0.0, tints.with_alpha(tints.STAGE_GLOW, 28 + int(18 * pulse)))
+        glow.setColorAt(0.55, tints.with_alpha(tints.STAGE_GLOW, 9 + int(5 * pulse)))
+        glow.setColorAt(1.0, tints.with_alpha(tints.STAGE_GLOW, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(glow)
+        p.drawEllipse(QPointF(cx, disc_cy), disc * 1.45, disc * 1.45)
+
+        rr = QRectF(cx - disc / 2.0, disc_cy - disc / 2.0, disc, disc)
+        # 浅玻璃球：中心透光、边缘收暗，和左侧实体黑胶形成一虚一实的对比。
+        body = QRadialGradient(QPointF(cx, disc_cy - disc * 0.32),
+                               disc * 1.05)
+        body.setColorAt(0.0, tints.with_alpha(tints.STAGE_BODY_TOP, 30))
+        body.setColorAt(0.48, tints.with_alpha(tints.STAGE_BODY_MID, 12))
+        body.setColorAt(1.0, tints.with_alpha(tints.STAGE_BODY_BOTTOM, 96))
+        p.setBrush(body)
+        p.drawEllipse(rr)
         p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QPointF(w / 2.0, cy), 30, 30)
-        _draw_icon(p, "note", QRectF(w / 2.0 - 13, cy - 13, 26, 26),
-                   QColor(255, 255, 255, 150))
-        p.setPen(QColor(255, 255, 255, 225))
+        p.setPen(QPen(tints.white(36), 1))
+        p.drawEllipse(rr.adjusted(0.5, 0.5, -0.5, -0.5))
+        inner = QRadialGradient(QPointF(cx, disc_cy - disc * 0.38),
+                                disc * 0.62)
+        inner.setColorAt(0.0, tints.white(20))
+        inner.setColorAt(1.0, tints.white(0))
+        p.setBrush(inner)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(rr)
+        _draw_icon(p, "note", QRectF(cx - 26, disc_cy - 26, 52, 52),
+                   self._lyric_ink(196))
+
+        title_y = cy + 62.0 + 30
+        p.setPen(self._lyric_ink(236))
         p.setFont(self._font(32, bold=True))
-        p.drawText(QRectF(0, cy + 48, w, 46), Qt.AlignCenter,
+        p.drawText(QRectF(0, title_y, w, 46),
+                   Qt.AlignHCenter | Qt.AlignTop,
                    self._tr(self.empty_message_key))
-        p.setPen(QColor(255, 255, 255, 150))
-        p.setFont(self._font(13))
-        p.drawText(QRectF(20, cy + 92, w - 40, 44), Qt.AlignHCenter | Qt.AlignTop,
-                   self._tr(self.empty_description_key))
+        # 主色渐变短线：Apple 式的克制装饰，不写出任何额外文案。
+        accent = QColor(self.theme_accent)
+        line_w = 30.0
+        line_y = title_y + 48.0
+        grad = QLinearGradient(cx - line_w / 2.0, 0, cx + line_w / 2.0, 0)
+        edge = QColor(accent)
+        edge.setAlpha(0)
+        mid = QColor(accent)
+        mid.setAlpha(220)
+        grad.setColorAt(0.0, edge)
+        grad.setColorAt(0.5, mid)
+        grad.setColorAt(1.0, edge)
+        p.setPen(Qt.NoPen)
+        p.setBrush(grad)
+        p.drawRoundedRect(QRectF(cx - line_w / 2.0, line_y, line_w, 3.0), 1.5, 1.5)
+
+        f = self._font(14)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        hint = fm.elidedText(self._tr(self.empty_description_key),
+                             Qt.ElideRight, max(120, w - 64))
+        p.setPen(self._trans_ink(160))
+        p.drawText(QRectF(0, line_y + 16.0, w, 24),
+                   Qt.AlignHCenter | Qt.AlignTop, hint)
 
 
 class CoverArt(QWidget):
@@ -2056,19 +1747,30 @@ class CoverArt(QWidget):
         super().__init__(parent)
         self._size = size
         self.pix = None
-        self._placeholder_top = QColor("#2c3038")
-        self._placeholder_bottom = QColor("#171a20")
-        self._placeholder_icon = QColor(255, 255, 255, 150)
-        self._ring = QColor(255, 255, 255, 28)
+        self._placeholder_top = QColor(ui_theme.VIEW_PLACEHOLDER_TOP)
+        self._placeholder_bottom = QColor(ui_theme.VIEW_PLACEHOLDER_BOTTOM)
+        self._placeholder_icon = tints.white(150)
+        self._ring = tints.white(28)
+        self._accent = QColor(ui_theme.VIEW_ACCENT_WARM)
         self.setFixedSize(size, size)
+
+    def set_accent(self, color):
+        self._accent = QColor(color)
+        self.update()
 
     def set_theme(self, theme):
         dark = theme.appearance != "light"
-        self._placeholder_top = QColor(theme.surface_raised)
-        self._placeholder_bottom = QColor(theme.surface_sunken)
-        self._placeholder_icon = QColor(theme.text_muted)
-        self._ring = QColor(theme.text)
+        self._placeholder_top = _tc(theme.surface_raised)
+        self._placeholder_bottom = _tc(theme.surface_sunken)
+        self._placeholder_icon = _tc(theme.text_muted)
+        self._ring = _tc(theme.text)
         self._ring.setAlpha(28 if dark else 40)
+        self.update()
+
+    def set_stage_appearance(self, theme):
+        # 舞台翻面时封面占位跟着换材质：深色玻璃板 ↔ 浅色纸封套。
+        (self._placeholder_top, self._placeholder_bottom,
+         self._placeholder_icon, self._ring) = stage_placeholder(theme)
         self.update()
 
     def set_cover(self, pix):
@@ -2080,7 +1782,7 @@ class CoverArt(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(0, 0, self.width(), self.height())
         path = QPainterPath()
-        path.addRoundedRect(r, self.width() * 0.18, self.width() * 0.18)
+        path.addRoundedRect(r, self.width() * 0.15, self.width() * 0.15)
         p.setClipPath(path)
         if self.pix is not None and not self.pix.isNull():
             p.drawPixmap(r.toRect(), self.pix)
@@ -2089,8 +1791,8 @@ class CoverArt(QWidget):
             g.setColorAt(0, self._placeholder_top)
             g.setColorAt(1, self._placeholder_bottom)
             p.fillRect(r, g)
-            _draw_icon(p, "note", QRectF(self.width() * 0.27, self.height() * 0.27,
-                                        self.width() * 0.46, self.height() * 0.46),
+            _draw_icon(p, "note", QRectF(self.width() * 0.31, self.height() * 0.31,
+                                        self.width() * 0.38, self.height() * 0.38),
                        self._placeholder_icon)
         p.setClipping(False)
         p.setPen(QPen(self._ring, 1))
@@ -2100,18 +1802,314 @@ class CoverArt(QWidget):
 
 
 class StageCover(CoverArt):
-    """Large square artwork used by the now-playing stage."""
+    """正在播放页的大封面：纸质封套 + 抽出三分之一的黑胶，配一圈羽化投影。"""
+
+    SHADOW_PAD = 12
 
     def __init__(self, parent=None):
         super().__init__(64, parent)
         self.setMinimumSize(260, 260)
         self.setMaximumSize(460, 460)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._shadow_pix = None
+        self._shadow_key = None
+        self._caption = ("", "")
+
+    @property
+    def title(self):
+        return self._caption[0]
+
+    @property
+    def artist(self):
+        return self._caption[1]
 
     def resizeEvent(self, e):
         side = max(120, min(self.width(), self.height()))
         self.setFixedSize(side, side)
         super().resizeEvent(e)
+
+    def set_caption(self, title: str, artist: str):
+        """空封面时，封套上要印歌名与歌手（LeiBox deadwax 的封套排版）。"""
+        cap = ((title or "").strip(), (artist or "").strip())
+        if cap != self._caption:
+            self._caption = cap
+            self.update()
+
+    def _shadow_pixmap(self, w: int, h: int) -> QPixmap:
+        pad = self.SHADOW_PAD
+        dpr = max(1.0, self.devicePixelRatioF())
+        key = (w, h, round(dpr, 2))
+        if self._shadow_key != key or self._shadow_pix is None:
+            pm = QPixmap(int((w + 2 * pad) * dpr), int((h + 2 * pad) * dpr))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            # 由外向内逐层加浓：每层 2~3 alpha，叠出高斯味儿的羽化边缘
+            for i in range(pad, 0, -1):
+                t = 1.0 - i / pad
+                c = tints.black(int(round(4 + 14 * t * t)))
+                p.setBrush(c)
+                radius = w * 0.15 + i * 0.8
+                p.drawRoundedRect(QRectF(pad - i, pad - i, w + 2 * i, h + 2 * i),
+                                  radius, radius)
+            p.end()
+            self._shadow_pix = pm
+            self._shadow_key = key
+        return self._shadow_pix
+
+    def paintEvent(self, e):
+        """舞台封面：纸质封套 + 从右侧抽出的黑胶（LeiBox deadwax 的移植）。
+
+        空封面不再是渐变色板：封套上直接印歌手与歌名，读起来像一张唱片，
+        而不是一块占位色块。黑胶只露三分之二，保持「抽片途中」的克制。
+        """
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pad = self.SHADOW_PAD
+        side = max(120, min(self.width(), self.height()) - 2 * pad)
+        block = QRectF(pad, pad + (self.height() - 2 * pad - side) / 2.0,
+                       side, side)
+        sleeve_side = side * leibox.SLEEVE_RATIO
+        # 阴影必须贴着封套（不是 block）画：封套在 block 里垂直居中，
+        # 按 block 左上角贴会整体上浮七十来像素，看着像一团鬼影。
+        shadow = self._shadow_pixmap(int(sleeve_side), int(sleeve_side))
+        sx = block.left()
+        sy = block.center().y() - sleeve_side / 2.0
+        p.drawPixmap(int(sx - self.SHADOW_PAD), int(sy - self.SHADOW_PAD), shadow)
+        cover = self.pix if (self.pix is not None and not self.pix.isNull()) else None
+        paper = self._placeholder_top.lightness() > 160
+        leibox.paint_vinyl_sleeve(
+            p, block, cover, accent=self._accent,
+            title=self._caption[0], artist=self._caption[1],
+            font_family=_ui_font_family(),
+            text_color=tints.ink(23, 22, 26) if paper else tints.white(234),
+            muted_color=tints.ink(78, 76, 86) if paper else tints.white(158),
+            sleeve_light=paper, sleeve_top=self._placeholder_top,
+            sleeve_bottom=self._placeholder_bottom)
+        p.end()
+
+
+class ProgressRibbon(QWidget):
+    """播放进度：一条用**歌词时间戳**做刻度的窄带，不是滑条。
+
+    为什么不放滑条：QQ 音乐根本不接受系统 seek（日志实测「seek 未生效：
+    reason=ignored」），带圆钮、能拖的滑条在这个应用里是**假的** —— 用户拖完
+    歌词不动，只会以为坏了。这里换成一段「歌词刻度带」：
+
+      · 2px 轨道（不铺底槽，只留一条极细的线）；
+      · 每句歌词一根 1px × 5px 的刻度，密集处按 2.5px 间距自动跳过（首末保留）；
+      · 播放头是一颗 7px 实心圆点 + 一圈 60% 光晕，播放中再加一层会呼吸的环。
+
+    形状上就不承诺「可拖」（默认箭头光标、无 hover-grab、无拖动状态机），
+    但点一下仍会试着跳转一次，播放器不接受时由上层已有的提示兜住。
+
+    配色全部走主题 token：结构色取**深色外观**那一套 —— 播放条恒为深玻璃
+    （playbar 固定 rgba(20,15,11,.70)），浅色主题的 divider 压在上面等于没画，
+    这和 NowStage 里 set_stage_appearance 的取舍是同一条理由。
+    """
+
+    seek_requested = Signal(float)
+
+    MIN_TICK_GAP = 2.5      # 相邻刻度小于这个像素间距就跳过（密集副歌会糊成一片）
+    TICK_H = 5.0            # 刻度高
+    DOT_R = 3.5             # 播放头半径（直径 7px）
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("progressRibbon")
+        self.setFixedHeight(16)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFocusPolicy(Qt.NoFocus)
+        # 不设 PointingHandCursor：形状上不承诺可拖，光标也别暗示
+        self._pos = 0.0
+        self._duration = 0.0
+        self._playing = False
+        self._hover = False
+        self._ticks = []
+        self._lines_key = None
+        self._theme = None
+        self._track = tints.white(24)
+        self._track_hover = tints.white(41)
+        self._tick_future = tints.white(150)
+        self._accent = QColor(VERMILION)
+
+    # ---------------- 数据 ----------------
+
+    def set_theme(self, theme):
+        self._theme = theme
+        dark = None
+        if theme is not None:
+            dark = (ui_theme.THEMES.get(getattr(theme, "id", ""), {}) or {}).get("dark")
+        dark = dark or theme
+        if dark is not None:
+            self._track = _tc(dark.divider)
+            self._track_hover = _tc(dark.border_strong)
+            self._tick_future = _tc(dark.text_muted)
+            self._accent = _tc(theme.accent_fill)
+        self.update()
+
+    def set_lines(self, lines, duration):
+        """喂歌词算刻度；文本不参与绘制，只用时间戳。变了才重算。"""
+        try:
+            dur = max(0.0, float(duration or 0.0))
+        except (TypeError, ValueError):
+            dur = 0.0
+        rows = lines or ()
+        key = (id(rows), len(rows), round(dur, 1))
+        if key == self._lines_key:
+            return
+        self._lines_key = key
+        ticks = []
+        if dur > 0:
+            for row in rows:
+                try:
+                    t = float(row[0])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if 0.0 <= t <= dur:
+                    ticks.append(t)
+        ticks.sort()
+        self._ticks = ticks
+        self.update()
+
+    def set_progress(self, pos, duration):
+        try:
+            pos = max(0.0, float(pos or 0.0))
+            dur = max(0.0, float(duration or 0.0))
+        except (TypeError, ValueError):
+            pos, dur = 0.0, 0.0
+        if dur <= 0:
+            # 时长未知（纯音乐 / 还没拿到元数据）：不画刻度、不画播放头
+            pos, dur = 0.0, 0.0
+            if self._ticks:
+                self._ticks = []
+                self._lines_key = None
+        if abs(pos - self._pos) < 0.01 and abs(dur - self._duration) < 0.01:
+            return
+        self._pos, self._duration = pos, dur
+        self.update()
+
+    def set_playing(self, playing):
+        playing = bool(playing)
+        if playing == self._playing:
+            return
+        self._playing = playing
+        self.update()
+
+    # ---------------- 几何 ----------------
+
+    def _geometry(self):
+        w, h = float(self.width()), float(self.height())
+        inset = self.DOT_R + 1.0          # 让播放头在两端也完整可见
+        return w, h, inset, max(1.0, w - inset * 2.0)
+
+    def _frac_at(self, x):
+        w, _h, inset, span = self._geometry()
+        if w <= 0:
+            return 0.0
+        return min(1.0, max(0.0, (float(x) - inset) / span))
+
+    # ---------------- 交互 ----------------
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, e):
+        # 单击试一试跳转（不做拖动：拖动在这个播放器上必然是假动作）
+        if e.button() == Qt.LeftButton and self._duration > 0:
+            self.seek_requested.emit(self._frac_at(e.position().x()) * self._duration)
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    # ---------------- 绘制 ----------------
+
+    def paintEvent(self, _e):
+        w, h, inset, span = self._geometry()
+        if w < 8.0 or h <= 0.0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        cy = h / 2.0
+        dur = self._duration
+        frac = min(1.0, max(0.0, self._pos / dur)) if dur > 0 else 0.0
+        head_x = inset + span * frac
+
+        # 轨道：只画一条 2px 圆角细线，不铺底槽
+        p.setPen(Qt.NoPen)
+        p.setBrush(self._track_hover if self._hover else self._track)
+        p.drawRoundedRect(QRectF(inset, cy - 1.0, span, 2.0), 1.0, 1.0)
+        if dur > 0 and frac > 0.0:
+            p.setBrush(self._accent)
+            p.drawRoundedRect(QRectF(inset, cy - 1.0, span * frac, 2.0), 1.0, 1.0)
+
+        # 刻度：每句歌词一根
+        if dur > 0 and self._ticks:
+            past = QColor(self._accent)
+            past.setAlphaF(0.60)
+            future = QColor(self._tick_future)
+            future.setAlphaF(0.35)
+            x_prev = None
+            n = len(self._ticks)
+            for i, t in enumerate(self._ticks):
+                x = inset + span * (t / dur)
+                if x_prev is not None and (x - x_prev) < self.MIN_TICK_GAP:
+                    # 密集处跳过；但最后一根留着（结尾的信息量最大）
+                    if i != n - 1 or (x - x_prev) < 1.0:
+                        continue
+                x_prev = x
+                p.setPen(QPen(past if t <= self._pos else future, 1.0,
+                              Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(x, cy - self.TICK_H / 2.0),
+                           QPointF(x, cy + self.TICK_H / 2.0))
+
+        # 播放头
+        if dur > 0:
+            if self._playing:
+                # 呼吸环：半径按 pos 的小数部分 0.55→1.0 循环（用 tick 的节拍
+                # 驱动，不新建定时器），越扩越淡，收尾不突兀
+                k = self._pos - math.floor(self._pos)
+                ring = QColor(self._accent)
+                ring.setAlphaF(max(0.04, 0.20 * (1.0 - 0.6 * k)))
+                p.setPen(Qt.NoPen)
+                p.setBrush(ring)
+                r = 5.5 * (0.55 + 0.45 * k)
+                p.drawEllipse(QPointF(head_x, cy), r, r)
+            halo = QColor(self._accent)
+            halo.setAlphaF(0.60)
+            p.setPen(QPen(halo, 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(head_x, cy), self.DOT_R + 0.9, self.DOT_R + 0.9)
+            p.setPen(Qt.NoPen)
+            p.setBrush(self._accent)
+            p.drawEllipse(QPointF(head_x, cy), self.DOT_R, self.DOT_R)
+        p.end()
+
+
+def _stage_accent(color) -> QColor:
+    """Lift a lyric accent until the play key still reads on the dark stage.
+
+    The stage is near-black, so a deep cover accent (near-black violet) would
+    turn the main key into a dark blob. Raise lightness (and a little
+    saturation) while keeping the hue, so key and lyrics stay the same colour.
+    """
+    c = QColor(color)
+    if not c.isValid():
+        return c
+    h, l, s, a = c.getHslF()
+    if l >= 0.36:
+        return c
+    s = s if s < 0.05 else max(s, 0.35)
+    return QColor.fromHslF(max(0.0, h), s, 0.46 if l >= 0.18 else 0.54, a)
 
 
 class NowStage(QWidget):
@@ -2136,6 +2134,7 @@ class NowStage(QWidget):
         self.canvas.setAutoFillBackground(False)
         self.canvas.setStyleSheet(
             "QWidget#lyricCanvas{background:transparent;border:none;}")
+        self.canvas.set_backdrop(self.backdrop)
         self.canvas.setParent(self)
         self.canvas.seek_requested.connect(self.seek_requested.emit)
         self.canvas.setGeometry(0, 0, self.width(), self.height())
@@ -2153,10 +2152,11 @@ class NowStage(QWidget):
         self.track_artist = QLabel(tr("播放音乐后自动显示歌词"))
         self.track_artist.setObjectName("stageartist")
         self.track_artist.setParent(self)
-        self.immersive_btn = QPushButton(tr("沉浸歌词"))
+        self.immersive_btn = ui_glass.GlassButton(
+            tr("沉浸歌词"), variant=ui_glass.GLASS)
         self.immersive_btn.setObjectName("stageghost")
         self.immersive_btn.setCursor(Qt.PointingHandCursor)
-        self.immersive_btn.setIcon(_icon("expand", self._icon_color(), 15))
+        self.immersive_btn.setIcon(make_media_icon("expand", self._icon_color(), 18))
         self.immersive_btn.clicked.connect(self.immersive_requested.emit)
         self.immersive_btn.setParent(self)
 
@@ -2169,7 +2169,7 @@ class NowStage(QWidget):
         self.bar.setObjectName("playbar")
         self.bar.setAttribute(Qt.WA_StyledBackground, True)
         bl = QHBoxLayout(self.bar)
-        bl.setContentsMargins(14, 11, 16, 11)
+        bl.setContentsMargins(20, 16, 20, 10)
         bl.setSpacing(12)
         self.cover = CoverArt(54)
         bl.addWidget(self.cover)
@@ -2184,6 +2184,7 @@ class NowStage(QWidget):
         bl.addLayout(meta, 1)
         self.b_prev = self._round_button("prev", label="上一首")
         self.b_toggle = self._round_button("play", primary=True, label="播放")
+        self._accent = None
         self.b_next = self._round_button("next", label="下一首")
         self.b_prev.clicked.connect(self.prev_requested.emit)
         self.b_toggle.clicked.connect(self.play_toggle.emit)
@@ -2192,56 +2193,76 @@ class NowStage(QWidget):
             bl.addWidget(b)
         self.time = QLabel("0:00")
         self.time.setObjectName("bartime")
-        self.time.setFixedWidth(92)
+        self.time.setFixedWidth(84)
         self.time.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         bl.addWidget(self.time)
 
-        # The play bar uses an absolute-positioned slider below the metadata.
-        # It must be a child of the bar, otherwise it is placed relative to the
-        # stage and ends up hidden behind the bar in normal window sizes.
-        self.slider = QSlider(Qt.Horizontal, self.bar)
-        self.slider.setObjectName("progress")
-        self.slider.setRange(0, 1000)
-        self.slider.setFixedHeight(18)
-        self.slider.setCursor(Qt.PointingHandCursor)
-        self.slider.sliderPressed.connect(lambda: setattr(self, "_drag", True))
-        self.slider.sliderReleased.connect(self._release_seek)
-        self._drag = False
+        # 进度条是「歌词刻度带」，不是滑条：QQ 音乐不接受系统 seek，
+        # 带圆钮可拖的滑条在这里只能是假动作（拖完歌词不动）。
+        # 它必须是 bar 的子控件，否则会被放到舞台坐标系里、在常规窗口尺寸下
+        # 藏到 bar 后面。
+        self.ribbon = ProgressRibbon(self.bar)
+        self.ribbon.setFixedHeight(16)
+        self.ribbon.seek_requested.connect(self.seek_requested.emit)
+        self.ribbon.setAccessibleName(tr("播放进度"))
+        self.ribbon.setToolTip(tr("这个播放器通常不支持拖动，点一下可以试着跳转"))
         self._duration = 0.0
         self._playing = False
+        self._immersive = False
         self._toggle_icon_key = None
+        self._time_text = ""
+
+    def set_immersive(self, on: bool):
+        on = bool(on)
+        # 不提前 return：退出沉浸时即使状态标记已经是 False，也必须把
+        # 封面/标题/播放条重新 show 出来并重排一次，防止状态与可见性脱节。
+        self._immersive = on
+        for widget in (self.hero_cover, self.source, self.bar):
+            widget.setVisible(not on)
+        self._sync_idle_chrome()
+        self.canvas.set_immersive(on)
+        self.backdrop.set_immersive(on)
+        self.immersive_btn.raise_()
+        self._apply_layout()
 
     def _round_button(self, icon_name: str, primary: bool = False,
                       label: str = "") -> QPushButton:
-        b = QPushButton()
+        # 播放条三个键走 LeiBox tactile-push-button：按压时真的「陷」下去一点。
+        # 舞台恒深色，所以玻璃键显式给深色底，不跟浅色主题翻白。
+        size = 46 if primary else 38
+        if primary:
+            b = lbw.TactileButton(glyph=icon_name, variant="primary", size=size,
+                                  circle=True)
+        else:
+            b = lbw.TactileButton(glyph=icon_name, variant="icon", size=size,
+                                  circle=True,
+                                  bg_color=tints.ink(33, 36, 44, 236),
+                                  ink_color=tints.STAGE_ICON)
         b.setObjectName("playprimary" if primary else "playround")
-        b.setFixedSize(46 if primary else 38, 46 if primary else 38)
         b.setCursor(Qt.PointingHandCursor)
         if label:
             b.setToolTip(self._tr(label))
             b.setAccessibleName(self._tr(label))
-        color = self._on_accent_color() if primary else self._icon_color()
-        b.setIcon(_icon(icon_name, color, 20 if primary else 17))
-        b.setIconSize(QSize(20 if primary else 17, 20 if primary else 17))
         return b
 
     def _icon_color(self) -> str:
-        if self._theme is not None:
-            return self._theme.text
-        return "#ffffff"
+        # 舞台跟着主题翻面：浅色纸面用墨色图标，深色舞台用米白。
+        theme = getattr(self, "_theme", None)
+        if theme is not None and theme.appearance != "dark":
+            return theme.text
+        return tints.STAGE_ICON
 
     def _on_accent_color(self) -> str:
-        if self._theme is not None:
-            return self._theme.on_accent
-        return "#ffffff"
+        # 主播放键在深色舞台的强调色按钮上，图标始终用浅色。
+        return tints.STAGE_ICON_ON_ACCENT
 
     def _refresh_toggle_icon(self):
-        color = self._on_accent_color()
-        key = (self._playing, color)
+        key = (self._playing,)
         if key == self._toggle_icon_key:
             return
-        self.b_toggle.setIcon(
-            _icon("pause" if self._playing else "play", color, 20))
+        self.b_toggle.set_glyph("pause" if self._playing else "play")
+        # 播放中给主键挂一圈流光，暂停就收掉：这是唯一「在动」的信号。
+        self.b_toggle.set_beam(self._playing)
         self._toggle_icon_key = key
 
     _SOURCE_TRACKING = 2
@@ -2253,39 +2274,88 @@ class NowStage(QWidget):
                  + self._SOURCE_TRACKING * max(0, len(text) - 1) + 8)
         self.source.resize(width, self.source.sizeHint().height())
 
+    def _fit_immersive_button(self):
+        """Size the ghost capsule from its actual content.
+
+        ``adjustSize()`` used to land exactly on the text + icon width, so at
+        125%/150% display scaling the last glyph was clipped ("沉浸歌...")。
+        """
+        btn = self.immersive_btn
+        fm = btn.fontMetrics()
+        text_w = fm.horizontalAdvance(btn.text())
+        icon_w = btn.iconSize().width() if not btn.icon().isNull() else 0
+        gap = 8 if (text_w and icon_w) else 0
+        btn.setFixedSize(max(96, text_w + gap + icon_w + 30),
+                         max(30, btn.sizeHint().height()))
+
+    def _sync_idle_chrome(self):
+        """Empty stage: let the canvas own the only large idle title.
+
+        The header used to repeat「等待播放 / 播放音乐后自动显示歌词」right
+        above the canvas, and the play bar repeated it again — three copies
+        of the same words around the largest empty area of the window.
+        """
+        has_track = bool((self._song or {}).get("title"))
+        for widget in (self.track_title, self.track_artist):
+            widget.setVisible(has_track and not self._immersive)
+
     def set_theme(self, theme):
         self._theme = theme
         self.backdrop.set_theme(theme)
-        self.cover.set_theme(theme)
-        self.hero_cover.set_theme(theme)
-        if theme.appearance == "light":
-            # The stage is a deep listening surface even in light mode, so its
-            # labels need on-dark colors rather than the light chrome tokens.
-            self.source.setStyleSheet("color: rgba(255,255,255,.58);")
-            self.track_title.setStyleSheet("color: #F6F5F1;")
-            self.track_artist.setStyleSheet("color: rgba(255,255,255,.68);")
-        else:
-            self.source.setStyleSheet("")
-            self.track_title.setStyleSheet("")
-            self.track_artist.setStyleSheet("")
-        self.immersive_btn.setIcon(_icon("expand", self._icon_color(), 15))
-        self.b_prev.setIcon(_icon("prev", self._icon_color(), 17))
+        # 舞台与封面占位按主题翻面：深色玻璃舞台 ↔ 浅色纸面。
+        self.cover.set_stage_appearance(theme)
+        self.hero_cover.set_stage_appearance(theme)
+        self.canvas.set_theme(theme)
+        stage_text, stage_muted, glass_theme = stage_chrome(theme)
+        self.source.setStyleSheet("color:%s;" % stage_muted.name())
+        self.track_title.setStyleSheet("color:%s;" % stage_text.name())
+        self.track_artist.setStyleSheet("color:%s;" % stage_muted.name())
+        # 浅色舞台上的上一首/下一首与沉浸胶囊跟主题走（白纸上不能是黑玻璃），
+        # 主播放键继续用主题强调色。
+        self.immersive_btn.set_theme(glass_theme)
+        self.immersive_btn.setIcon(make_media_icon("expand", self._icon_color(), 18))
+        self.b_prev.set_theme(theme)
+        self.b_next.set_theme(theme)
+        self.b_toggle.set_theme(theme)
+        # 刻度带跟着主题走（结构色在 ProgressRibbon 内部取主题外观那一套，
+        # 因为播放条与舞台同一底色）；不要喂 canvas.accent（那是封面取色）。
+        self.ribbon.set_theme(theme)
+        if self._accent is not None:
+            self.set_accent(self._accent)
         self._refresh_toggle_icon()
-        self.b_next.setIcon(_icon("next", self._icon_color(), 17))
         # The lyric canvas is translucent: repaint it so it does not keep a
         # stale copy of the previous backdrop baked into its backing store.
         self.canvas.update()
         self.update()
         self._fit_source_label()
 
-    def _release_seek(self):
-        self._drag = False
-        if self._duration > 0:
-            self.seek_requested.emit(self.slider.value() / 1000.0 * self._duration)
-
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self._apply_layout()
+
+    def _raise_stage_chrome(self):
+        # 沉浸模式下 canvas.raise_() 会盖住封面/标题/播放条；退出沉浸后
+        # 必须把它们重新抬到 canvas 之上，否则控件虽然 visible 却看不见。
+        for w in (self.source, self.track_title, self.track_artist,
+                  self.hero_cover, self.bar, self.immersive_btn):
+            if not w.isHidden():
+                w.raise_()
+
+    def _apply_layout(self):
         self.backdrop.setGeometry(0, 0, self.width(), self.height())
+        if self._immersive:
+            w, h = self.width(), self.height()
+            self.canvas.setGeometry(0, 0, w, h)
+            pad_x = max(28, int(w * 0.05))
+            pad_y = max(30, int(h * 0.07))
+            self.canvas.set_content_rect(
+                pad_x, pad_y, max(240, w - 2 * pad_x), max(200, h - 2 * pad_y))
+            self.canvas.show()
+            self.canvas.raise_()
+            self._fit_immersive_button()
+            self.immersive_btn.move(max(12, w - self.immersive_btn.width() - 24), 18)
+            self.immersive_btn.raise_()
+            return
         # The right-hand stage mirrors a full player layout: artwork on the
         # left, lyrics on the right, transport along the bottom. The lyric
         # canvas owns only the text column; it is never covered by artwork.
@@ -2304,13 +2374,14 @@ class NowStage(QWidget):
                 12, 112, max(220, self.width() - 24),
                 max(180, self.height() - 112 - 118))
             self.canvas.show()
-            self.immersive_btn.adjustSize()
+            self._fit_immersive_button()
             self.immersive_btn.move(self.width() - self.immersive_btn.width() - 24, 16)
-            bar_h = 92
-            self.bar.setGeometry(20, self.height() - bar_h - 18,
+            bar_h = 88
+            self.bar.setGeometry(20, self.height() - bar_h - 16,
                                  self.width() - 40, bar_h)
-            self.slider.setGeometry(20, 68, max(80, self.bar.width() - 40), 18)
-            self.slider.raise_()
+            self.ribbon.setGeometry(16, 1, max(80, self.bar.width() - 32), 16)
+            self.ribbon.raise_()
+            self._raise_stage_chrome()
             return
         self.hero_cover.show()
         top = 58
@@ -2318,35 +2389,41 @@ class NowStage(QWidget):
         gap = 38
         side_margin = 32
         available_h = max(220, self.height() - top - bottom)
-        max_cover = max(180, min(360, available_h - 40))
+        max_cover = max(180, min(440, available_h - 40))
         cover_side = max(180, min(max_cover,
-                                  int(self.width() * 0.27), available_h))
+                                  int(self.width() * 0.34), available_h))
         self.hero_cover.setFixedSize(cover_side, cover_side)
         self.hero_cover.move(side_margin + 20,
                              top + max(0, (available_h - cover_side) // 2))
         lyrics_left = side_margin * 2 + cover_side + gap
-        self.source.move(side_margin, top + 12)
+        # eyebrow 与封面左边缘对齐（原来在 32、封面在 52，差 20px 看着像没对齐）
+        self.source.move(side_margin + 20, top + 12)
         self._fit_source_label()
         header_y = top + 48
         self.track_title.move(lyrics_left, header_y)
         self.track_title.resize(max(180, self.width() - lyrics_left - 30), 38)
         self.track_artist.move(lyrics_left, header_y + 38)
         self.track_artist.resize(max(180, self.width() - lyrics_left - 30), 24)
-        lyric_top = top + 124
+        # 歌词区下移 12px：上边界切在半行字上时，被切的那半行不会紧贴着
+        # 歌手名，读起来不会像标题下面糊了一行字。
+        lyric_top = top + 136
         self.canvas.setGeometry(0, 0, self.width(), self.height())
         self.canvas.set_content_rect(
             lyrics_left, lyric_top,
             max(220, self.width() - lyrics_left - side_margin),
-            max(130, available_h - 124))
+            max(130, available_h - 136))
         self.canvas.setStyleSheet(
             "QWidget#lyricCanvas{background:transparent;border:none;}")
         self.canvas.show()
-        self.immersive_btn.adjustSize()
+        self._fit_immersive_button()
         self.immersive_btn.move(self.width() - self.immersive_btn.width() - 24, 16)
-        bar_h = 92
-        self.bar.setGeometry(20, self.height() - bar_h - 18, self.width() - 40, bar_h)
-        self.slider.setGeometry(20, 68, max(80, self.bar.width() - 40), 18)
-        self.slider.raise_()
+        bar_h = 88
+        # 播放条与舞台内容对齐同一条左基线（side_margin + 20），底部封面才不会左出。
+        self.bar.setGeometry(side_margin, self.height() - bar_h - 16,
+                             self.width() - 2 * side_margin, bar_h)
+        self.ribbon.setGeometry(20, 1, max(80, self.bar.width() - 40), 16)
+        self.ribbon.raise_()
+        self._raise_stage_chrome()
 
     def paintEvent(self, e):
         """The full-stage canvas owns the backdrop.
@@ -2356,6 +2433,11 @@ class NowStage(QWidget):
         stage and paints it once; the parent only needs an opaque base colour.
         """
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        # 内嵌卡片：四角统一圆角，外侧露出一圈壳底（浅绿/白）。
+        _rr = QPainterPath()
+        _rr.addRoundedRect(QRectF(self.rect()), 16, 16)
+        p.setClipPath(_rr)
         if self._theme is not None:
             p.fillRect(self.rect(), QColor(self._theme.bg))
         else:
@@ -2365,7 +2447,7 @@ class NowStage(QWidget):
     def ov_cover_for_paint(self):
         return self._stage_cover
 
-    def update_track(self, song, cover):
+    def update_track(self, song, cover, reset_progress: bool = True):
         song = song or {}
         self._song = dict(song)
         self.title.setText(song.get("title") or self._tr("等待播放"))
@@ -2375,14 +2457,21 @@ class NowStage(QWidget):
         self.track_artist.setText(artist)
         self.cover.set_cover(cover)
         self.hero_cover.set_cover(cover)
+        # 封面缺失时封套上印真实歌名与歌手，而不是一块空白占位
+        self.hero_cover.set_caption(song.get("title") or "",
+                                    song.get("artist") or "")
         self.backdrop.set_cover(cover)
         self._stage_cover = cover
-        self.update()
-        self.slider.setValue(0)
         self._duration = float(song.get("duration") or 0.0)
-        self.time.setText("0:00")
+        # 只有「换歌」才把进度归零；异步歌词/封面到达只是补内容，
+        # 不能把正在走的进度条打回 0（否则看着像「进度不对 / 不同步」）。
+        if reset_progress:
+            self.ribbon.set_progress(0.0, self._duration)
+            self.time.setText("0:00")
+        self.update()
         self.canvas.set_playback(self.canvas.pos, self.canvas.cur_idx,
                                  self.canvas.playing, cover=cover, song=song)
+        self._sync_idle_chrome()
 
     def retranslate(self):
         self.source.setText(self._tr("NOW PLAYING"))
@@ -2398,32 +2487,39 @@ class NowStage(QWidget):
     def update_progress(self, pos, duration, playing):
         self._duration = max(0.0, float(duration or 0.0))
         self.canvas.set_playback(pos, self.canvas.cur_idx, playing)
-        if not self._drag:
-            val = int(min(1.0, max(0.0, pos / self._duration)) * 1000) \
-                if self._duration > 0 else 0
-            self.slider.blockSignals(True)
-            self.slider.setValue(val)
-            self.slider.blockSignals(False)
+        # 刻度带：进度 + 呼吸环都靠这一次 set_progress 驱动（不新建 QTimer）
+        self.ribbon.set_progress(pos, self._duration)
+        self.ribbon.set_playing(playing)
         self._playing = bool(playing)
         self._refresh_toggle_icon()
         self.b_toggle.setToolTip(self._tr("暂停") if playing else self._tr("播放"))
         cur = int(max(0, pos))
         if self._duration > 0:
             dur = int(self._duration)
-            self.time.setText("%d:%02d / %d:%02d" % (cur // 60, cur % 60,
-                                                     dur // 60, dur % 60))
+            label = "%d:%02d / %d:%02d" % (cur // 60, cur % 60,
+                                           dur // 60, dur % 60)
         else:
-            self.time.setText("%d:%02d" % (cur // 60, cur % 60))
+            label = "%d:%02d" % (cur // 60, cur % 60)
+        # 60fps 心跳下每秒只变一次；同文案别再触发 QLabel 重排
+        if label != self._time_text:
+            self._time_text = label
+            self.time.setText(label)
 
     def set_accent(self, color):
-        """Cover-driven accent: lyric highlight + backdrop wash only.
-
-        Chrome (play bar, buttons, slider) follows the active theme; the lyric
-        canvas keeps tracking the album-cover accent as before.
-        """
+        """整个舞台共用一个主色：歌词、印染、播放键。"""
+        theme = self._theme
+        light = theme is not None and theme.appearance == "light"
+        # 浅色纸面上，封面主色提亮后常变成荧光色（如青蓝），整舞台改用主题强调色。
+        if light:
+            color = theme.accent_fill
+        self._accent = QColor(color)
         self.canvas.accent = QColor(color)
         self.backdrop.set_accent(color)
+        self.hero_cover.set_accent(color)
+        self.b_toggle.set_accent(QColor(color) if light else _stage_accent(color))
+        self.canvas.update()
         self.hero_cover.setStyleSheet("")
+        self.update()
 
 
 class MiniSparkline(QWidget):
@@ -2433,16 +2529,22 @@ class MiniSparkline(QWidget):
         self.labels = [""] * 7
         self._line = QColor(VERMILION)
         self._dot = QColor(VERMILION)
-        self._dot_ring = QColor("#fffaf3")
-        self._label = QColor(255, 255, 255, 158)
+        self._dot_ring = QColor(ui_theme.VIEW_DOT_RING)
+        self._label = tints.white(158)
+        # 网格线必须跟主题走：旧实现写死 rgba(28,32,38,.07)，在深色卡片
+        # （#1A231D）上等于没有，折叠线看起来像悬空的折角。
+        self._grid = tints.with_alpha(tints.GRID_LINE, 18)
         self._label_px = 12
-        self.setMinimumHeight(170)
+        # 报告 hero 卡的实际可用高度约 278px；占位太大会让 sparkline
+        # 溢出卡片底部，零值点/日期标签被裁掉。110px 足够画 7 天曲线+日期。
+        self.setMinimumHeight(110)
 
     def set_theme(self, theme):
-        self._line = QColor(theme.accent_fill)
-        self._dot = QColor(theme.accent_fill)
-        self._dot_ring = QColor(theme.surface)
-        self._label = QColor(theme.text_muted)
+        self._line = _tc(theme.accent_fill)
+        self._dot = _tc(theme.accent_fill)
+        self._dot_ring = _tc(theme.surface)
+        self._label = _tc(theme.text_muted)
+        self._grid = _tc(theme.divider)
         self._label_px = max(12, int(getattr(theme, "fs_caption", 12)))
         self.update()
 
@@ -2457,15 +2559,26 @@ class MiniSparkline(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        left, right, top, bottom = 14, 14, 24, 28
+        left, right, top, bottom = 14, 20, 24, 28
         maxv = max(1, max(self.values))
         n = max(1, len(self.values) - 1)
+        # 数据点太少（少于 2 天）时画一条落在数据高度的水平线，
+        # 别让孤点和提示线各画各的。
+        if len(self.values) < 2:
+            y = top + (h - top - bottom) * (1.0 - self.values[0] / float(maxv))
+            p.setPen(QPen(self._line, 2.0))
+            p.drawLine(int(left), int(y), int(w - right), int(y))
+            p.setPen(QPen(self._dot_ring, 2))
+            p.setBrush(self._dot)
+            p.drawEllipse(QRectF(left - 4, y - 4, 8, 8))
+            return
         pts = []
         for i, v in enumerate(self.values):
-            x = left + (w - left - right) * i / n
+            # 留出右侧 2px 内边距，避免最后一点贴边
+            x = left + (w - left - right - 2) * i / n
             y = top + (h - top - bottom) * (1.0 - v / float(maxv))
             pts.append((x, y))
-        p.setPen(QPen(QColor(28, 32, 38, 18), 1))
+        p.setPen(QPen(self._grid, 1))
         for i in range(4):
             y = top + (h - top - bottom) * i / 3.0
             p.drawLine(QPoint(int(left), int(y)), QPoint(int(w - right), int(y)))
@@ -2478,7 +2591,7 @@ class MiniSparkline(QWidget):
             path.closeSubpath()
             g = QLinearGradient(0, top, 0, h - bottom)
             fill_top = QColor(self._line)
-            fill_top.setAlpha(72)
+            fill_top.setAlpha(48)
             fill_bottom = QColor(self._line)
             fill_bottom.setAlpha(0)
             g.setColorAt(0.0, fill_top)
@@ -2488,7 +2601,7 @@ class MiniSparkline(QWidget):
             line.moveTo(pts[0][0], pts[0][1])
             for x, y in pts[1:]:
                 line.lineTo(x, y)
-            p.setPen(QPen(self._line, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setPen(QPen(self._line, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.setBrush(Qt.NoBrush)
             p.drawPath(line)
             for x, y in pts:
@@ -2499,7 +2612,10 @@ class MiniSparkline(QWidget):
         p.setPen(self._label)
         for i, label in enumerate(self.labels):
             x = left + (w - left - right) * i / n
-            p.drawText(QRectF(x - 22, h - 24, 44, 18), Qt.AlignCenter, label)
+            # 首尾日期框按 44px 居中会各自越界几像素（"12/01" 末位被裁），
+            # 夹回控件内部。
+            box = max(0.0, min(x - 22, w - 44.0))
+            p.drawText(QRectF(box, h - 24, 44, 18), Qt.AlignCenter, label)
         p.end()
 
 
@@ -2512,22 +2628,41 @@ class SettingsPage(QWidget):
         self._tr = tr
         self.setObjectName("settingsPage")
         import lyrics_overlay as lo
-        self.appearance = AppearanceSection(ov, tr, self)
-        self.panel = lo.SettingsPanel(ov, flags=Qt.Widget)
+        self.appearance = AppearanceSection(ov, tr)
+        self.panel = lo.SettingsPanel(ov, flags=Qt.Widget, embedded=True)
         self.panel.setObjectName("settingsSurface")
+        self.panel.set_theme(self._current_theme())
+        self.panel.insert_top_widget(self.appearance)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 0)
-        lay.setSpacing(14)
-        lay.addWidget(self.appearance)
+        lay.setContentsMargins(24, 10, 24, 20)
+        lay.setSpacing(0)
         lay.addWidget(self.panel)
         self.appearance.refresh()
+
+    def _current_theme(self):
+        manager = getattr(self.ov, "theme_manager", None)
+        if manager is not None:
+            try:
+                return manager.current()
+            except Exception:
+                pass
+        getter = getattr(self.ov, "_current_theme", None)
+        if callable(getter):
+            try:
+                return getter()
+            except Exception:
+                pass
+        return None
 
     def rebuild(self):
         import lyrics_overlay as lo
         old_panel = self.panel
+        self.appearance.setParent(None)
         self.layout().removeWidget(old_panel)
-        self.panel = lo.SettingsPanel(self.ov, flags=Qt.Widget)
+        self.panel = lo.SettingsPanel(self.ov, flags=Qt.Widget, embedded=True)
         self.panel.setObjectName("settingsSurface")
+        self.panel.set_theme(self._current_theme())
+        self.panel.insert_top_widget(self.appearance)
         self.layout().addWidget(self.panel)
         old_panel.deleteLater()
         self.retranslate()
@@ -2556,56 +2691,79 @@ class AppearanceSection(QFrame):
         super().__init__(parent)
         self.ov = ov
         self._tr = tr
-        self.setObjectName("appearanceCard")
+        # v3：顶部工具条改成与下方一致的「分组卡片」——一行一个设置，
+        # 不再把分段 / 色卡 / 语言三种控件挤在同一条 52px 的栏里。
+        from ui.chrome import make_row
+        self.setObjectName("appearanceSection")
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 14, 18, 16)
-        root.setSpacing(10)
-
-        head = QVBoxLayout()
-        head.setSpacing(2)
+        root.setContentsMargins(0, 6, 0, 0)
+        root.setSpacing(8)
         self.title = QLabel()
-        self.title.setObjectName("appearanceTitle")
-        self.hint = QLabel()
-        self.hint.setObjectName("appearanceHint")
-        self.hint.setWordWrap(True)
-        head.addWidget(self.title)
-        head.addWidget(self.hint)
-        root.addLayout(head)
+        self.title.setObjectName("cardtitle")
+        root.addWidget(self.title)
+        card = QFrame(self)
+        card.setObjectName("appearanceCard")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        root.addWidget(card)
 
-        seg = QHBoxLayout()
-        seg.setSpacing(8)
+        seg_track = QFrame()
+        seg_track.setObjectName("segTrack")
+        seg_track.setFixedHeight(30)
+        # QFrame 默认 Preferred 策略，会跟着卡片一起长，把同行控件顶出卡片
+        # （2026-12-02 实拍）。钉成「不超过 sizeHint」。
+        seg_track.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        seg_box = QHBoxLayout(seg_track)
+        seg_box.setContentsMargins(3, 3, 3, 3)
+        seg_box.setSpacing(3)
         self.seg_buttons = {}
         for key in self._APPEARANCES:
-            b = QPushButton()
+            b = ui_glass.GlassButton(variant=ui_glass.SEG_GLASS)
             b.setObjectName("appearanceSeg")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(24)
+            b.setMinimumWidth(64)
             b.clicked.connect(lambda _=False, k=key: self._pick_appearance(k))
-            seg.addWidget(b, 1)
+            seg_box.addWidget(b, 1)
             self.seg_buttons[key] = b
-        root.addLayout(seg)
+        self.mode_row = make_row("", seg_track)
+        lay.addWidget(self.mode_row)
 
-        swatches = QHBoxLayout()
-        swatches.setSpacing(10)
+        swatch_host = QWidget()
+        swatch_box = QHBoxLayout(swatch_host)
+        swatch_box.setContentsMargins(0, 0, 0, 0)
+        swatch_box.setSpacing(8)
         self.swatch_buttons = {}
         for theme_id in self._THEMES:
             b = _ThemeSwatchButton(theme_id, tr)
             b.clicked.connect(lambda _=False, t=theme_id: self._pick_theme(t))
-            swatches.addWidget(b, 1)
+            swatch_box.addWidget(b)
             self.swatch_buttons[theme_id] = b
-        swatches.addStretch(1)
-        root.addLayout(swatches)
+        self.swatch_row = make_row("", swatch_host)
+        lay.addWidget(self.swatch_row)
 
-        motion_row = QHBoxLayout()
-        motion_row.setSpacing(8)
-        self.motion_btn = QPushButton()
-        self.motion_btn.setObjectName("appearanceSeg")
-        self.motion_btn.setCheckable(True)
-        self.motion_btn.setCursor(Qt.PointingHandCursor)
-        self.motion_btn.clicked.connect(self._toggle_motion)
-        motion_row.addWidget(self.motion_btn, 0)
-        motion_row.addStretch(1)
-        root.addLayout(motion_row)
+        self.lang_combo = lbw.BlisterCombo()
+        # 顶部分组用短标签；完整语言名仍保留在独立设置面板的下拉里。
+        _top_lang = {"auto": "自动", "zh-CN": "简体", "zh-TW": "繁体",
+                     "en": "English", "ja": "日本語"}
+        self.lang_combo.setMinimumWidth(132)
+        self.lang_combo.setFixedHeight(32)
+        for _code in UI_LANGS:
+            self.lang_combo.addItem(_top_lang.get(_code, UI_LANG_LABELS[_code]), _code)
+        _ci = self.lang_combo.findData(self.ov.cfg.get("ui_lang", "auto"))
+        self.lang_combo.setCurrentIndex(_ci if _ci >= 0 else 0)
+        self.lang_combo.currentIndexChanged.connect(
+            lambda _i: self.ov.set_ui_lang(self.lang_combo.itemData(_i)))
+        self.lang_row = make_row("", self.lang_combo)
+        lay.addWidget(self.lang_row)
+
+        # 说明文案保留供 retranslate / 无障碍使用，不再占用设置页高度。
+        self.hint = QLabel()
+        self.hint.setObjectName("appearanceHint")
+        self.hint.hide()
         self.retranslate()
 
     def _manager(self):
@@ -2624,17 +2782,6 @@ class AppearanceSection(QFrame):
         if manager is not None:
             manager.set_theme(theme_id)
         self.ov.cfg["theme_id"] = theme_id
-        self._save()
-        self.refresh()
-
-    def _toggle_motion(self, checked):
-        manager = self._manager()
-        if manager is not None:
-            manager.set_reduce_motion(True if checked else None)
-        if checked:
-            self.ov.cfg["reduce_motion"] = True
-        else:
-            self.ov.cfg.pop("reduce_motion", None)
         self._save()
         self.refresh()
 
@@ -2660,86 +2807,260 @@ class AppearanceSection(QFrame):
         for tid, button in self.swatch_buttons.items():
             button.setChecked(tid == theme_id)
             button.set_appearance(effective)
-        reduce_motion = manager.reduce_motion() if manager is not None else \
-            bool(self.ov.cfg.get("reduce_motion"))
-        self.motion_btn.blockSignals(True)
-        self.motion_btn.setChecked(reduce_motion)
-        self.motion_btn.blockSignals(False)
+        theme = manager.current() if manager is not None else None
+        for button in self.seg_buttons.values():
+            if theme is not None:
+                button.set_theme(theme)
+            button.update()
 
     def retranslate(self):
         tr = self._tr
-        self.title.setText(tr("外观"))
-        self.hint.setText(tr("跟随系统会随 Windows 深浅色切换"))
+        self.title.setText(tr("应用主题"))
+        self.mode_row._label.setText(tr("深浅模式"))
+        self.swatch_row._label.setText(tr("应用配色"))
+        self.lang_row._label.setText(tr("语言"))
+        if hasattr(self, "lang_combo"):
+            self.lang_combo.blockSignals(True)
+            _ci = self.lang_combo.findData(self.ov.cfg.get("ui_lang", "auto"))
+            self.lang_combo.setCurrentIndex(_ci if _ci >= 0 else 0)
+            self.lang_combo.blockSignals(False)
+        self.hint.setText(tr("选择应用配色；跟随系统会随 Windows 深浅色切换"))
         for key, label in (("system", "跟随系统"), ("light", "浅色"),
                            ("dark", "深色")):
             self.seg_buttons[key].setText(tr(label))
         for button in self.swatch_buttons.values():
             button.retranslate()
-        self.motion_btn.setText(tr("减少动态效果"))
-        self.motion_btn.setToolTip(tr("停止页面淡入和过渡动画"))
-        self.motion_btn.setAccessibleName(tr("减少动态效果"))
+
+
+class _ThemePreview(QWidget):
+    """Mini player mock: one cover block + one accent lyric line.
+
+    2026-11-28 重做：旧版画了顶栏分割线、侧栏分割线、双层描边封面、
+    三条歌词横线，十几根 1px 线条挤在 148x64 里 —— 用户反馈「线框看着
+    很杂乱」。现在只用**圆角色块**表达结构（底色 / 侧栏 / 封面 / 主色
+    歌词 / 次级歌词），一条描边都不画（只有最外框），靠明度层次而不是
+    线框来区分区块。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(148, 64)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._theme = None
+
+    def set_theme(self, theme):
+        self._theme = theme
+        self.update()
+
+    def paintEvent(self, _event):
+        theme = self._theme
+        if theme is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        rect = QRectF(0.5, 0.5, w - 1, h - 1)
+        radius = 10.0
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        p.setClipPath(path)
+        p.fillRect(rect, _tc(theme.bg))
+
+        # 侧栏：只是一块更沉的底色，不再画分隔线
+        side = max(26.0, w * 0.22)
+        p.fillRect(QRectF(0, 0, side, h), _tc(theme.surface))
+
+        # 舞台：铺一层极淡的主色，让每套主题的性格能一眼看出来
+        stage = QRectF(side, 0, w - side, h)
+        tint = _tc(theme.accent_fill)
+        tint.setAlpha(40 if theme.appearance == "dark" else 22)
+        p.setPen(Qt.NoPen)
+        p.fillRect(stage, tint)
+
+        # 侧栏内容：品牌点 + 一条高亮项，其余留白
+        p.setBrush(_tc(theme.accent_fill))
+        p.drawRoundedRect(QRectF(7, 9, 7, 7), 2.5, 2.5)
+        p.setBrush(_tc(theme.text_muted))
+        p.drawRoundedRect(QRectF(8, h - 13, side - 16, 3), 1.5, 1.5)
+
+        # 舞台：封面 + 当前句（主色）+ 一行次级歌词
+        size = min(30.0, h - 20.0)
+        cover = QRectF(side + (w - side - size) / 2.0 - 34.0,
+                       (h - size) / 2.0, size, size)
+        p.setBrush(_tc(theme.accent_fill))
+        p.drawRoundedRect(cover, size * 0.24, size * 0.24)
+        text_x = cover.right() + 12
+        text_w = max(24.0, w - text_x - 14)
+        p.setBrush(_tc(theme.accent_fill))
+        p.drawRoundedRect(QRectF(text_x, h / 2.0 - 5, text_w * 0.9, 4), 2, 2)
+        soft = _tc(theme.text_muted)
+        p.setBrush(soft)
+        p.drawRoundedRect(QRectF(text_x, h / 2.0 + 5, text_w * 0.6, 3), 1.5, 1.5)
+
+        p.setClipping(False)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(_tc(theme.border), 1))
+        p.drawRoundedRect(rect, radius, radius)
+        p.end()
+
+
+class _CheckBadge(QWidget):
+    """14px 实心圆形对勾徽章（矢量绘制）。
+
+    旧实现是一个 `QLabel("\\u2713")`：字形的粗细、基线、左右留白全跟着
+    系统字体走，12px 下深浅两套外观里要么糊成一团、要么和名字对不齐，
+    而且没法控制「勾」在圆点里的位置。这里改成自己画：一个填充圆 + 一条
+    挖空折线，线宽、圆角、三点坐标全部显式给出，抗锯齿 + RoundCap，高 DPI
+    和不同缩放下都是同一形状。
+
+    未选中时**不隐藏**（`setVisible(False)` 会让名字左右跳动），只是不画，
+    尺寸由 QWidget 自身占位，名字位置永远稳定。
+    """
+
+    DIAMETER = 14          # 见方直径；30px 高的 pill 里留足上下呼吸
+    _TICK = ((0.23, 0.50), (0.42, 0.68), (0.77, 0.33))   # 折线三点（按直径取比例）
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("themeSwatchCheck")
+        self.setFixedSize(self.DIAMETER, self.DIAMETER)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._checked = False
+        self._fill = tints.black(0)
+        self._mark = tints.white()
+
+    def set_colors(self, fill, mark):
+        """fill: 圆底色（主题 accent_fill）；mark: 对勾色（主题 on_accent）。"""
+        self._fill = QColor(fill)
+        self._mark = QColor(mark)
+        self.update()
+
+    def set_checked(self, checked: bool):
+        checked = bool(checked)
+        if checked == self._checked:
+            return
+        self._checked = checked
+        self.update()
+
+    def is_checked(self) -> bool:
+        return self._checked
+
+    def paintEvent(self, _event):
+        if not self._checked:
+            # 未选中就什么都不画（pill 底色由父级 QSS 铺好），控件本身照样占位。
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        d = float(self.DIAMETER)
+        # 内缩 0.5px：抗锯齿边缘不会被控件边界切掉，圆看起来才是正圆
+        p.setPen(Qt.NoPen)
+        p.setBrush(self._fill)
+        p.drawEllipse(QRectF(0.5, 0.5, d - 1.0, d - 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(self._mark, max(1.4, d * 0.13),
+                      Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        path = QPainterPath()
+        path.moveTo(d * self._TICK[0][0], d * self._TICK[0][1])
+        path.lineTo(d * self._TICK[1][0], d * self._TICK[1][1])
+        path.lineTo(d * self._TICK[2][0], d * self._TICK[2][1])
+        p.drawPath(path)
+        p.end()
 
 
 class _ThemeSwatchButton(QPushButton):
-    """Theme card: three colour dots (bg/surface/accent) + name + check ring."""
+    """Theme pill: name + check badge（不只靠颜色表达选中）。"""
 
-    _NAMES = {"ink": "墨", "celadon": "青瓷"}
+    _NAMES = {"ink": "墨", "celadon": "霜白"}
+    _SIDE_PAD = 5          # 内容两侧最小留白（随内容宽度增长，不裁字）
 
     def __init__(self, theme_id, tr, parent=None):
         super().__init__(parent)
         self._tr = tr
         self.theme_id = theme_id
         self._appearance = "dark"
+        self._theme = ui_theme.THEMES[theme_id]["dark"]
         self.setObjectName("themeSwatch")
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(64)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 8, 4, 8)
-        lay.setSpacing(8)
+        self.setFixedHeight(30)
+        self.setMinimumWidth(56)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(5)
+        lay.setAlignment(Qt.AlignCenter)
         self.name = QLabel()
         self.name.setObjectName("themeSwatchName")
+        self.name.setAlignment(Qt.AlignCenter)
+        # 徽章常驻（未选中时只是不画）：名字宽度不变，切换主题不会左右跳。
+        self.check = _CheckBadge()
         lay.addWidget(self.name)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        self._dots = []
-        # 底色 / 主色 / 文字色：比「底色 + 两张几乎同色的表面」更能一眼读出这套主题
-        for key in ("bg", "accent_fill", "text"):
-            dot = QLabel()
-            dot.setObjectName("themeSwatchDots")
-            dot.setFixedSize(18, 18)
-            row.addWidget(dot)
-            self._dots.append((key, dot))
-        row.addStretch(1)
-        lay.addLayout(row)
-        self._paint_dots()
+        lay.addWidget(self.check)
+        self.set_appearance("dark")
         self.retranslate()
 
     def set_appearance(self, appearance):
-        appearance = "light" if appearance == "light" else "dark"
-        if appearance == self._appearance:
-            return
-        self._appearance = appearance
-        self._paint_dots()
+        self._appearance = "light" if appearance == "light" else "dark"
+        self.set_theme(ui_theme.THEMES[self.theme_id][self._appearance])
 
-    def _paint_dots(self):
-        theme = ui_theme.THEMES[self.theme_id][self._appearance]
-        for key, dot in self._dots:
-            color = getattr(theme, key)
-            dot.setStyleSheet(
-                "QLabel#themeSwatchDots{background:%s;border:1px solid %s;"
-                "border-radius:9px;}" % (color, theme.border_strong))
+    def sizeHint(self):
+        """按子布局算宽度：QPushButton 只看自己的文字，英文「Celadon」会被裁。"""
+        hint = super().sizeHint()
+        lay = self.layout()
+        if lay is None:
+            return hint
+        need = lay.totalSizeHint()
+        width = max(self.minimumWidth(), need.width() + self._SIDE_PAD * 2 + 2)
+        return QSize(max(hint.width(), width), 30)
+
+    def set_theme(self, theme):
+        """胶囊自绘：面板/外壳两套 QSS 的 ID 规则会压掉按钮自己的样式表，
+        不自绘就掉回通用 QPushButton 的白底方块（实测）。"""
+        self._theme = theme
+        self.check.set_colors(theme.accent_fill, theme.on_accent)
+        self._sync_name_color()
+        self.update()
+
+    def _sync_name_color(self):
+        if self._theme is not None:
+            c = self._theme.text if self.isChecked() else self._theme.text_secondary
+            self.name.setStyleSheet("background: transparent; color: %s;" % c)
+
+    def paintEvent(self, _event):
+        if self._theme is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        lbw.paint_pill_chip(
+            p, QRectF(self.rect()), self._theme, checked=self.isChecked(),
+            hover=self.underMouse(),
+            focus=self.hasFocus() and self.focusPolicy() != Qt.NoFocus)
+        p.end()
+
+    def event(self, e):
+        if e.type() in (QEvent.Enter, QEvent.Leave):
+            self.update()
+        return super().event(e)
+
+    def setChecked(self, checked):
+        super().setChecked(checked)
+        self.check.set_checked(bool(checked))
+        self._sync_name_color()
+        self.update()
 
     def retranslate(self):
         self.name.setText(self._tr(self._NAMES[self.theme_id]))
 
 
 class StatTile(QFrame):
+    """一行统计（编辑排版）：大数字 + 说明，靠上方发丝线与相邻列分组，不再套穿孔卡。"""
+
     def __init__(self, caption: str, parent=None):
         super().__init__(parent)
         self.setObjectName("statTile")
+        self._theme = None
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setContentsMargins(0, 14, 18, 16)
         lay.setSpacing(2)
         self.value = QLabel("0")
         self.value.setObjectName("statValue")
@@ -2748,12 +3069,163 @@ class StatTile(QFrame):
         lay.addWidget(self.value)
         lay.addWidget(self.caption)
 
+    def set_theme(self, theme):
+        self._theme = theme
+
     def set_value(self, text: str):
-        self.value.setText(text)
+        # 数字大、单位小；单位随语言变（tracks / 曲 / 回），判据是末尾短词。
+        m = re.match(r"^(.+?)\s+([^\s\d]{1,8})$", text.strip())
+        if m:
+            self.value.setText(
+                f'<span style="font-size:27px;font-weight:700;">{m.group(1)}</span>'
+                f'<span style="font-size:14px;font-weight:500;">&nbsp;{m.group(2)}</span>')
+        else:
+            self.value.setText(text)
+
+
+class _EmptyGlyph(QWidget):
+    """Outlined note inside a hairline circle for the report empty state."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(76, 76)
+        self._line = QColor(ui_theme.VIEW_SPARK_LINE)
+        self._ink = QColor(ui_theme.VIEW_SPARK_INK)
+
+    def set_theme(self, theme):
+        self._line = _tc(theme.border_strong)
+        self._ink = _tc(theme.text_muted)
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(self._line, 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(1.5, 1.5, 73, 73))
+        # 自己画音符：图标集里的 note 在 26px 下只剩一根歪线，像坏图。
+        p.setPen(Qt.NoPen)
+        p.setBrush(self._ink)
+        p.drawEllipse(QRectF(24, 40, 15, 11))
+        p.setPen(QPen(self._ink, 2.0, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(38, 45), QPointF(38, 24))
+        p.drawLine(QPointF(38, 24), QPointF(49, 28))
+        p.end()
+
+
+class _RankList(QWidget):
+    """Ranked list with real columns: 序号 / 名称·歌手 / 时长。
+
+    A single QLabel joined with spaces produced ragged columns (CJK and Latin
+    names have different widths), so long titles drifted into the duration
+    column. This widget elides the name and right-aligns a tabular duration.
+    """
+
+    ROW_H = 26
+    # 撑满时行距的上限：只剩两三行时若把整张卡片的高度平均下去，行距会
+    # 变成 80px，比卡片标题还高，反而不像列表了。
+    MAX_ROW_H = 40
+
+    def __init__(self, tr, show_artist=False, parent=None, rank_start=1,
+                 fill=False):
+        super().__init__(parent)
+        self._tr = tr
+        self._show_artist = bool(show_artist)
+        # fill=True：行距按控件实际高度均分（有上限），让两张榜单卡的最后
+        # 一行落在同一条基线上。右侧热门歌曲只有标题+六行，卡片却被左侧
+        # 「大名字 + 五行」拉到同样高，底部原本空着 56px。
+        self._fill = bool(fill)
+        self._rows = []
+        # 歌手榜的冠军单独做成大标题，列表里只剩第 2 名起的条目；序号若
+        # 仍从 01 开始，就会出现「大标题 周杰伦 23 分钟」+「01 王力宏
+        # 23 分钟」两个并列第一的错觉。
+        self._rank_start = max(1, int(rank_start))
+        self._text = QColor(ui_theme.VIEW_STAGE_TEXT)
+        self._muted = QColor(ui_theme.VIEW_STAGE_MUTED)
+        self._secondary = QColor(ui_theme.VIEW_STAGE_SECONDARY)
+        self.setSizePolicy(QSizePolicy.Expanding,
+                           QSizePolicy.Preferred if self._fill
+                           else QSizePolicy.Fixed)
+        self.setMinimumHeight(self.ROW_H)
+
+    def set_theme(self, theme):
+        self._text = _tc(theme.text)
+        self._muted = _tc(theme.text_muted)
+        self._secondary = _tc(theme.text_secondary)
+        self.update()
+
+    def set_rows(self, rows):
+        self._rows = list(rows or [])[:6]
+        self.setMinimumHeight(max(self.ROW_H, self.ROW_H * max(1, len(self._rows))))
+        self.updateGeometry()
+        self.update()
+
+    def set_rank_start(self, rank: int):
+        rank = max(1, int(rank))
+        if rank != self._rank_start:
+            self._rank_start = rank
+            self.update()
+
+    def _row_height(self) -> float:
+        n = len(self._rows)
+        if not self._fill or n <= 0:
+            return float(self.ROW_H)
+        return max(float(self.ROW_H),
+                   min(float(self.MAX_ROW_H), self.height() / float(n)))
+
+    def paintEvent(self, _event):
+        if not self._rows:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        font = _pick_ui_font(12)
+        p.setFont(font)
+        fm = QFontMetrics(font)
+        w = self.width()
+        dur_w = 58
+        rank_w = 24
+        row_h = self._row_height()
+        for i, row in enumerate(self._rows):
+            name, artist, seconds = row[0], row[1], row[2]
+            # 第 4 项可传预格式化右列（如「3 次」）：热门歌曲按播放次数排序时，
+            # 右列若还显示时长，会出现「2 次 5 分钟」排在「1 次 8 分钟」前面
+            # 的“乱序”观感。歌手榜仍传时长。
+            right_text = (row[3] if len(row) > 3 and row[3]
+                          else _format_duration(seconds, self._tr))
+            y = i * row_h
+            p.setPen(self._muted)
+            p.drawText(QRectF(0, y, rank_w, row_h),
+                       Qt.AlignLeft | Qt.AlignVCenter,
+                       "%02d" % (i + self._rank_start))
+            p.setPen(self._secondary)
+            p.drawText(QRectF(w - dur_w, y, dur_w, row_h),
+                       Qt.AlignRight | Qt.AlignVCenter, right_text)
+            name_w = w - rank_w - dur_w - 10
+            p.setPen(self._text)
+            p.drawText(QRectF(rank_w, y, name_w, row_h),
+                       Qt.AlignLeft | Qt.AlignVCenter,
+                       fm.elidedText(name, Qt.ElideRight,
+                                     max(40, int(name_w)))
+                       if not (artist and self._show_artist)
+                       else fm.elidedText(name, Qt.ElideRight,
+                                          max(40, int(name_w * 0.56)))
+                       )
+            if artist and self._show_artist:
+                meta_w = name_w * 0.44
+                p.setPen(self._muted)
+                p.drawText(QRectF(rank_w + name_w * 0.58, y,
+                                  max(10, meta_w), row_h),
+                           Qt.AlignLeft | Qt.AlignVCenter,
+                           # 不要再加 "· " 前缀：歌手列是独立左边界，
+                           # 前面那个点会被读成残留的列表符号。
+                           fm.elidedText(artist, Qt.ElideRight,
+                                         max(10, int(meta_w)))
+                           )
+        p.end()
 
 
 class ReportPage(QWidget):
-    clear_requested = Signal()
+    play_requested = Signal()
 
     def __init__(self, tr, parent=None):
         super().__init__(parent)
@@ -2769,13 +3241,18 @@ class ReportPage(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.report_body = QWidget()
         self.report_body.setObjectName("reportBody")
-        self.report_body.setMinimumHeight(720)
+        # 不要写死最小高度：原来写 720，而布局实际需要 749。窗口收到最小尺寸
+        # （1060×680）时 body 仍被按 720 摆，多出的 29px 从 hero 里挤，折线图
+        # 被压到卡片外面，日期标签被底边切掉。让布局自己的 minimumSizeHint
+        # 决定：够高就铺满，不够高就出现滚动条。
         self.scroll.setWidget(self.report_body)
         outer.addWidget(self.scroll)
         root = QVBoxLayout(self.report_body)
         root.setContentsMargins(28, 22, 28, 26)
         root.setSpacing(14)
-        root.addSpacing(10)
+        # 这里原本还有 10px 的顶部留白，使 body 最小高度 775 > 默认窗口的
+        # 视口 766，默认尺寸下页面就有一条 9px 的滚动余量、底边距被切掉。
+        # 22px 的上边距本身已经和设置页对齐，多出的 10px 是纯溢出。
         head = QHBoxLayout()
         col = QVBoxLayout()
         col.setSpacing(2)
@@ -2787,21 +3264,23 @@ class ReportPage(QWidget):
         col.addWidget(self.subtitle)
         head.addLayout(col)
         head.addStretch(1)
-        self.privacy = QLabel(tr("● 仅保存在本机"))
-        self.privacy.setObjectName("privacyChip")
-        head.addWidget(self.privacy)
-        self.clear_btn = QPushButton(tr("清空听歌数据"))
-        self.clear_btn.setObjectName("dangerGhost")
-        self.clear_btn.setCursor(Qt.PointingHandCursor)
-        self.clear_btn.clicked.connect(self.clear_requested.emit)
-        head.addWidget(self.clear_btn)
         root.addLayout(head)
 
-        hero = QFrame()
+        # 有数据才出现的整块内容：空态时整块换成一张居中卡片，而不是留一堆
+        # 隐藏了子控件的空壳（旧实现里 hero 带 stretch，空态会撑出 480px 空白）。
+        self.data_box = QWidget()
+        self.data_box.setObjectName("reportData")
+        dl = QVBoxLayout(self.data_box)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.setSpacing(14)
+
+        hero = lbw.GlassCard(disc=True, flat=True)
         hero.setObjectName("reportHero")
         self.hero = hero
         hl = QVBoxLayout(hero)
-        hl.setContentsMargins(22, 18, 22, 12)
+        # 三张卡片（hero / 统计块 / 榜单）叠在一条中轴线上，左右内边距必须
+        # 一致：原来 22 / 16 / 18，文字左边缘差了 7px，一眼能看出没对齐。
+        hl.setContentsMargins(20, 18, 20, 12)
         hl.setSpacing(4)
         top = QHBoxLayout()
         self.month_label = QLabel(tr("本月已听"))
@@ -2814,31 +3293,32 @@ class ReportPage(QWidget):
         hl.addLayout(top)
         self.month_value = QLabel("0")
         self.month_value.setObjectName("heroValue")
+        # 数值与单位共用一行基线。旧版把「分钟」单独排一行，56px 数字下面
+        # 吊着一个 12px 的孤立单位，读起来像两个不相干的标签。
         hl.addWidget(self.month_value)
-        self.month_unit = QLabel(tr("分钟"))
-        self.month_unit.setObjectName("heroUnit")
-        hl.addWidget(self.month_unit)
         self.spark = MiniSparkline()
         hl.addWidget(self.spark, 1)
-        root.addWidget(hero, 1)
+        dl.addWidget(hero, 1)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
         self.today = StatTile(tr("今日听歌时长"))
         self.peak = StatTile(tr("本月最爱时段"))
-        self.streak = StatTile(tr("连续听歌"))
-        self.active = StatTile(tr("活跃天数"))
-        for i, w in enumerate((self.today, self.peak, self.streak, self.active)):
+        # 「连续听歌 / 活跃天数」对本地歌词工具没有指导意义（用户反馈），
+        # 换成当月口径下更有信息量的两项。
+        self.plays = StatTile(tr("本月播放次数"))
+        self.artists = StatTile(tr("本月听过的歌手"))
+        for i, w in enumerate((self.today, self.peak, self.plays, self.artists)):
             grid.addWidget(w, 0, i)
-        root.addLayout(grid)
+        dl.addLayout(grid)
 
         bottom = QHBoxLayout()
         bottom.setSpacing(12)
         self.artist_card = QFrame()
         self.artist_card.setObjectName("reportCard")
         al = QVBoxLayout(self.artist_card)
-        al.setContentsMargins(18, 15, 18, 15)
+        al.setContentsMargins(20, 15, 20, 15)
         al.setSpacing(7)
         self.artist_title = QLabel(tr("最常听歌手"))
         self.artist_title.setObjectName("cardHead")
@@ -2849,112 +3329,134 @@ class ReportPage(QWidget):
         self.artist_meta = QLabel("")
         self.artist_meta.setObjectName("artistMeta")
         al.addWidget(self.artist_meta)
-        self.artist_list = QLabel("")
-        self.artist_list.setObjectName("rankList")
-        self.artist_list.setWordWrap(True)
-        self.artist_list.setAlignment(Qt.AlignTop)
-        al.addWidget(self.artist_list)
-        self.artist_spacer = QSpacerItem(0, 0, QSizePolicy.Minimum, QSizePolicy.Expanding)
-        al.addItem(self.artist_spacer)
+        self.artist_rank = _RankList(tr, show_artist=False, fill=True)
+        # 榜单撑满卡片剩余高度（行距有上限）：原来末尾跟一个 Expanding 空白，
+        # 右侧卡片底部会空出 56px，像内容没加载完。
+        al.addWidget(self.artist_rank, 1)
         bottom.addWidget(self.artist_card, 1)
 
         self.track_card = QFrame()
         self.track_card.setObjectName("reportCard")
         tl = QVBoxLayout(self.track_card)
-        tl.setContentsMargins(18, 15, 18, 15)
+        tl.setContentsMargins(20, 15, 20, 15)
         tl.setSpacing(7)
         self.track_title = QLabel(tr("热门歌曲"))
         self.track_title.setObjectName("cardHead")
         tl.addWidget(self.track_title)
-        self.track_list = QLabel("")
-        self.track_list.setObjectName("trackRank")
-        self.track_list.setWordWrap(True)
-        self.track_list.setAlignment(Qt.AlignTop)
-        tl.addWidget(self.track_list)
-        self.track_spacer = QSpacerItem(0, 0, QSizePolicy.Minimum, QSizePolicy.Expanding)
-        tl.addItem(self.track_spacer)
+        self.track_rank = _RankList(tr, show_artist=True, fill=True)
+        tl.addWidget(self.track_rank, 1)
         bottom.addWidget(self.track_card, 1)
-        root.addLayout(bottom, 1)
+        dl.addLayout(bottom, 1)
+        root.addWidget(self.data_box, 1)
 
-        self.empty = QLabel(tr("还没有足够的听歌记录。播放满 20 秒后才会开始统计。"))
-        self.empty.setObjectName("reportEmpty")
-        self.empty.setAlignment(Qt.AlignCenter)
-        self.empty.setWordWrap(True)
-        root.addWidget(self.empty)
+        # ---- 空态：一张居中的卡片，而不是底部一条孤立的提示 ----
+        self.empty_card = lbw.CrumpledPaper()
+        self.empty_card.setObjectName("reportEmptyCard")
+        el = QVBoxLayout(self.empty_card)
+        el.setContentsMargins(32, 30, 32, 34)
+        el.setSpacing(10)
+        el.addStretch(1)
+        self.empty_glyph = _EmptyGlyph()
+        el.addWidget(self.empty_glyph, 0, Qt.AlignHCenter)
+        self.empty_title = QLabel(tr("还没有听歌记录"))
+        self.empty_title.setObjectName("reportEmptyTitle")
+        self.empty_title.setAlignment(Qt.AlignCenter)
+        el.addWidget(self.empty_title)
+        self.empty_hint = QLabel(
+            tr("播放满 20 秒才会开始统计；报告只在本机计算，不上传。"))
+        self.empty_hint.setObjectName("reportEmptyHint")
+        self.empty_hint.setAlignment(Qt.AlignCenter)
+        self.empty_hint.setWordWrap(True)
+        el.addWidget(self.empty_hint)
+        self.empty_go = ui_glass.GlassButton(tr("去听一首"), variant=ui_glass.ACCENT)
+        self.empty_go.setObjectName("emptyGo")
+        self.empty_go.setFixedHeight(34)
+        self.empty_go.setCursor(Qt.PointingHandCursor)
+        self.empty_go.clicked.connect(self.play_requested.emit)
+        el.addWidget(self.empty_go, 0, Qt.AlignHCenter)
+        el.addStretch(1)
+        root.addWidget(self.empty_card, 1)
+        self.empty_card.setVisible(False)
+
+    def set_theme(self, theme):
+        self.empty_go.set_theme(theme)
+        self.empty_glyph.set_theme(theme)
+        self.hero.set_theme(theme)
+        self.empty_card.set_theme(theme)
+        for tile in (self.today, self.peak, self.plays, self.artists):
+            tile.set_theme(theme)
+        self.artist_rank.set_theme(theme)
+        self.track_rank.set_theme(theme)
 
     def retranslate(self):
         self.title.setText(self._tr("听歌报告"))
         self.subtitle.setText(self._tr("只统计这台电脑上的真实播放时长"))
-        self.clear_btn.setText(self._tr("清空听歌数据"))
         self.month_label.setText(self._tr("本月已听"))
-        self.month_unit.setText(self._tr("分钟"))
         self.artist_title.setText(self._tr("最常听歌手"))
         self.track_title.setText(self._tr("热门歌曲"))
         self.today.caption.setText(self._tr("今日听歌时长"))
         self.peak.caption.setText(self._tr("本月最爱时段"))
-        self.streak.caption.setText(self._tr("连续听歌"))
-        self.active.caption.setText(self._tr("活跃天数"))
-        self.empty.setText(self._tr("还没有足够的听歌记录。播放满 20 秒后才会开始统计。"))
+        self.plays.caption.setText(self._tr("本月播放次数"))
+        self.artists.caption.setText(self._tr("本月听过的歌手"))
+        self.empty_title.setText(self._tr("还没有听歌记录"))
+        self.empty_hint.setText(
+            self._tr("播放满 20 秒才会开始统计；报告只在本机计算，不上传。"))
+        self.empty_go.setText(self._tr("去听一首"))
         if self._stats:
             self.set_stats(self._stats)
+        else:
+            self._render_hero("0", self._tr("分钟"))
+
+    def _render_hero(self, number: str, unit: str) -> None:
+        """大数字 + 小单位共享基线（富文本的两个 span 天然对齐基线）。"""
+        self.month_value.setText(
+            '<span style="font-size:56px;font-weight:700;">%s</span>'
+            '<span style="font-size:15px;font-weight:600;">&nbsp;%s</span>'
+            % (number, unit))
 
     def set_stats(self, s: dict):
         self._stats = s or {}
         has_data = bool(s.get("total_seconds", s.get("total_minutes")))
         month = int(s.get("month_minutes") or 0)
         if month > 0:
-            self.month_value.setText(str(month))
-            self.month_unit.setText(self._tr("分钟"))
+            self._render_hero(str(month), self._tr("分钟"))
         else:
-            self.month_value.setText(str(int(s.get("month_seconds") or 0)))
-            self.month_unit.setText(self._tr("秒"))
+            self._render_hero(str(int(s.get("month_seconds") or 0)),
+                              self._tr("秒"))
         month_tracks = int(s.get("month_tracks") or 0)
         self.track_count.setText(
             self._tr("1 首") if month_tracks == 1
             else "%d %s" % (month_tracks, self._tr("首")))
         self.today.set_value(_format_duration(s.get("today_seconds", 0), self._tr))
         self.peak.set_value(str(s.get("peak_hour") or "--:--"))
-        streak_days = int(s.get("streak") or 0)
-        self.streak.set_value(
-            self._tr("1 天") if streak_days == 1
-            else "%d %s" % (streak_days, self._tr("天")))
-        active_days = int(s.get("active_days") or 0)
-        self.active.set_value(
-            self._tr("1 天") if active_days == 1
-            else "%d %s" % (active_days, self._tr("天")))
+        plays = int(s.get("month_plays") or 0)
+        self.plays.set_value(
+            self._tr("1 次") if plays == 1 else "%d %s" % (plays, self._tr("次")))
+        artist_n = int(s.get("month_artists") or 0)
+        self.artists.set_value(
+            self._tr("1 位") if artist_n == 1
+            else "%d %s" % (artist_n, self._tr("位")))
         self.spark.set_data(s.get("daily") or [])
         top = s.get("top_artists") or []
         if top:
             self.artist_big.setText(top[0]["name"])
             self.artist_meta.setText(_format_duration(
                 top[0].get("seconds", 0), self._tr))
-            self.artist_list.setText("\n".join(
-                "%02d   %s   %s" % (i + 1, a["name"],
-                                    _format_duration(a.get("seconds", 0), self._tr))
-                for i, a in enumerate(top[1:5])))
         else:
             self.artist_big.setText("—")
             self.artist_meta.setText(self._tr("暂无数据"))
-            self.artist_list.setText("")
+        self.artist_rank.set_rows(
+            [(a.get("name") or "", "", a.get("seconds", 0)) for a in top[1:6]])
+        # 大标题已占用第 1 名，列表从 02 起编号。
+        self.artist_rank.set_rank_start(2 if top else 1)
         tracks = s.get("top_tracks") or []
-        self.track_list.setText("\n".join(
-            "%02d   %s  ·  %s   %s" % (
-                i + 1, t["title"], t["artist"],
-                _format_duration(t.get("seconds", 0), self._tr))
-            for i, t in enumerate(tracks[:7])) or self._tr("暂无数据"))
-        self.empty.setVisible(not has_data)
-        self.month_value.setVisible(has_data)
-        self.month_unit.setVisible(has_data)
-        self.track_count.setVisible(has_data)
-        self.month_label.setVisible(has_data)
-        self.spark.setVisible(has_data)
-        self.track_card.setVisible(has_data)
-        self.artist_card.setVisible(has_data)
-        for tile in (self.today, self.peak, self.streak, self.active):
-            tile.setVisible(has_data)
-        self.clear_btn.setEnabled(has_data)
-        self.privacy.setText(self._tr("● 仅保存在本机") if has_data
-                             else self._tr("● 本地统计 · 不上传"))
+        # 热门歌曲按播放次数排序 → 右列同步显示次数，排序依据肉眼可核对。
+        self.track_rank.set_rows(
+            [(t.get("title") or "", t.get("artist") or "", t.get("seconds", 0),
+              "%d %s" % (int(t.get("plays") or 0), self._tr("次")))
+             for t in tracks[:6]])
+        self.data_box.setVisible(has_data)
+        self.empty_card.setVisible(not has_data)
 
 
 class HistoryRow(QWidget):
@@ -3011,7 +3513,7 @@ class HistoryRow(QWidget):
         self.action = QPushButton()
         self.action.setObjectName("historyAction")
         self.action.setFixedSize(28, 28)
-        self.action.setIcon(_icon("play", "#ffffff", 14))
+        self.action.setIcon(_icon("play", ui_theme.VIEW_WHITE, 14))
         self.action.setIconSize(QSize(14, 14))
         self.action.setVisible(False)
         self.action.clicked.connect(self._request_playback)
@@ -3091,7 +3593,7 @@ class HistoryRow(QWidget):
         if current:
             self.action.setIcon(_icon(
                 "pause" if playback.get("playing") else "play",
-                "#ffffff", 14))
+                ui_theme.VIEW_WHITE, 14))
             self.action.setToolTip(self._tr("播放 / 暂停"))
             self.action.setAccessibleName(self._tr("播放 / 暂停"))
             self.setToolTip("%s · %s" % (self.title.text(), self.artist.text()))
@@ -3145,6 +3647,7 @@ class PlaylistRowButton(QPushButton):
         self.track = track
         self._cover_loader = cover_loader
         self._lyrics_loader = lyrics_loader
+
         self.setObjectName("playlistRow")
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCheckable(True)
@@ -3176,19 +3679,17 @@ class PlaylistRowButton(QPushButton):
         self.duration.setFixedWidth(56)
         self.duration.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         root.addWidget(self.duration)
-        self.status = QLabel(self._status_text())
+        # 状态文字与 matched 属性必须同一步写入：构造时只设文字会让 QSS 的
+        # [matched="1"] 选不中，「歌词已就绪」在首次重译前一直是灰的。
+        self.status = QLabel()
         self.status.setObjectName("playlistStatus")
-        self.status.setProperty("matched", "1" if self._has_local_lyrics()
-                                else "0")
         self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.status.setToolTip(self.status.text())
         root.addWidget(self.status)
-        self._apply_status_width()
         self._set_cover()
-        self._set_accessible_name()
+        self._update_status_state()
 
     def _status_width_texts(self):
-        return ("✓ " + self._tr("歌词已就绪"), self._tr("未找到本地歌词"))
+        return ("✓ " + self._tr("歌词已就绪"), self._tr("未找到歌词"))
 
     def _apply_status_width(self):
         metrics = QFontMetrics(self.status.font())
@@ -3238,7 +3739,7 @@ class PlaylistRowButton(QPushButton):
             self.cover.setPixmap(QPixmap())
             self.cover.setText("♪")
 
-    def _has_local_lyrics(self):
+    def _has_lyrics(self):
         if not callable(self._lyrics_loader):
             return False
         try:
@@ -3249,12 +3750,14 @@ class PlaylistRowButton(QPushButton):
         return bool(lines)
 
     def _status_text(self):
-        if self._has_local_lyrics():
+        if self.track.get("source") == "qqqueue":
+            return self._tr("跟随 QQ 音乐")
+        if self._has_lyrics():
             return "✓ " + self._tr("歌词已就绪")
-        return self._tr("未找到本地歌词")
+        return self._tr("未找到歌词")
 
     def _update_status_state(self):
-        matched = self._has_local_lyrics()
+        matched = self._has_lyrics()
         self.status.setProperty("matched", "1" if matched else "0")
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
@@ -3279,14 +3782,127 @@ class PlaylistRowButton(QPushButton):
         self._set_accessible_name()
 
 
+def _soft_appear(widget, ms: int = 170, delay: int = 0):
+    """让刚出现的控件淡入。
+
+    加载态切到列表、骨架出现、取消键冒出来——这些原本都是硬 show()，
+    屏幕上就是「啪」一下换掉，读起来像界面卡了一帧。淡入把变化交代清楚。
+    Reduce Motion 下直接落到位；对象已销毁时静默跳过。
+    """
+    if widget is None:
+        return
+    if leibox.reduce_motion() or ms <= 0:
+        return
+
+    def _start():
+        try:
+            if not widget.isVisible():
+                return
+            effect = QGraphicsOpacityEffect(widget)
+            effect.setOpacity(0.0)
+            widget.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b"opacity", widget)
+            anim.setDuration(ms)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+
+            def _done():
+                # 动画结束必须摘掉 effect：留着会让整个控件走离屏合成，
+                # 阴影、滚动都变慢。
+                try:
+                    widget.setGraphicsEffect(None)
+                except RuntimeError:
+                    pass
+
+            anim.finished.connect(_done)
+            anim.finished.connect(anim.deleteLater)
+            anim.start()
+        except RuntimeError:
+            pass
+
+    if delay > 0:
+        QTimer.singleShot(delay, _start)
+    else:
+        _start()
+
+
+class SkeletonList(QWidget):
+    """歌单导入等待态：三行骨架 + 一道从左扫到右的高光。
+
+    静态骨架读起来像「列表就长这样」，用户分不清是加载中还是卡死；
+    扫光明确回答「正在取数据」，而且只重绘 3×56 的区域。
+    """
+
+    def __init__(self, parent=None, *, rows: int = 3, row_h: int = 56):
+        super().__init__(parent)
+        self._rows = max(1, int(rows))
+        self._row_h = int(row_h)
+        self._theme = None
+        self._t0 = time.monotonic()
+        self.setFixedHeight(self._rows * self._row_h)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self.update)
+
+    def set_theme(self, theme):
+        self._theme = theme
+        self.update()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not leibox.reduce_motion():
+            self._t0 = time.monotonic()
+            self._timer.start()
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
+
+    def paintEvent(self, _e):
+        w = self.width()
+        if w <= 8 or self.height() <= 8:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(Qt.NoPen)
+        base = lbw._tok(self._theme, "surface_hover", ui_theme.VIEW_TEXT_FALLBACK)
+        path = QPainterPath()
+        for r in range(self._rows):
+            cy = r * self._row_h + self._row_h / 2.0
+            path.addRoundedRect(QRectF(12, cy - 20, 40, 40), 9, 9)
+            path.addRoundedRect(QRectF(64, cy - 15, w * 0.40, 12), 6, 6)
+            path.addRoundedRect(QRectF(64, cy + 3, w * 0.24, 12), 6, 6)
+        p.setBrush(base)
+        p.drawPath(path)
+        phase = 0.0 if leibox.reduce_motion() else \
+            ((time.monotonic() - self._t0) % 1.35) / 1.35
+        if phase > 0:
+            x0 = -0.4 * w + 1.8 * w * phase
+            grad = QLinearGradient(x0, 0, x0 + w * 0.3, 0)
+            glow = tints.white(255)
+            grad.setColorAt(0.0, lbw.ink_of(glow, 0))
+            grad.setColorAt(0.5, lbw.ink_of(glow, 26))
+            grad.setColorAt(1.0, lbw.ink_of(glow, 0))
+            p.setClipPath(path)
+            p.fillRect(self.rect(), grad)
+        p.end()
+
+
 class PlaylistPage(QWidget):
     track_selected = Signal(object)
+    queue_requested = Signal()
+    prev_requested = Signal()
+    next_requested = Signal()
 
     def __init__(self, tr, parent=None, cover_loader=None, lyrics_loader=None):
         super().__init__(parent)
         self._tr = tr
         self._cover_loader = cover_loader
         self._lyrics_loader = lyrics_loader
+        self._theme = None
         self._tracks = []
         self._state = "empty"
         self._selected_track = None
@@ -3300,12 +3916,12 @@ class PlaylistPage(QWidget):
 
         self.title = QLabel(tr("歌单"))
         self.title.setObjectName("playlistPageTitle")
-        self.subtitle = QLabel(tr("导入歌单信息，选择曲目后进入歌词页。"))
+        self.subtitle = QLabel(tr("导入歌单或读取 QQ 音乐列表；用上一首 / 下一首切歌。"))
         self.subtitle.setObjectName("playlistSubtitle")
         root.addWidget(self.title)
         root.addWidget(self.subtitle)
 
-        panel = QFrame()
+        panel = lbw.GlassFolderFrame(flat=True)
         panel.setObjectName("playlistPanel")
         panel_lay = QVBoxLayout(panel)
         panel_lay.setContentsMargins(16, 16, 16, 12)
@@ -3321,23 +3937,38 @@ class PlaylistPage(QWidget):
         self.url_input.setFixedHeight(40)
         self.url_input.returnPressed.connect(self._import_url)
         form.addWidget(self.url_input, 1)
-        self.import_btn = QPushButton(tr("导入歌单"))
+        self.import_btn = ui_glass.GlassButton(
+            tr("导入歌单"), variant=ui_glass.ACCENT)
         self.import_btn.setObjectName("primary")
         self.import_btn.setFixedHeight(40)
         self.import_btn.clicked.connect(self._import_url)
         form.addWidget(self.import_btn)
-        self.file_btn = QPushButton(tr("从文件导入…"))
+        self.file_btn = ui_glass.GlassButton(
+            tr("从文件导入…"), variant=ui_glass.GLASS)
         self.file_btn.setObjectName("ghost")
         self.file_btn.setFixedHeight(40)
         self.file_btn.clicked.connect(self._import_file)
         form.addWidget(self.file_btn)
-        self.cancel_btn = QPushButton(tr("取消"))
+        self.cancel_btn = ui_glass.GlassButton(
+            tr("取消"), variant=ui_glass.GLASS)
         self.cancel_btn.setObjectName("ghost")
         self.cancel_btn.setFixedHeight(40)
         self.cancel_btn.clicked.connect(self._cancel_import)
         self.cancel_btn.hide()
         form.addWidget(self.cancel_btn)
         panel_lay.addLayout(form)
+        # 第二行：左「读取 QQ 音乐列表」，右侧留白；合规说明单独占一行靠左，
+        # 不再和按钮抢同一行的宽度（原来会被挤成两行孤字）。
+        queue_row = QHBoxLayout()
+        queue_row.setSpacing(8)
+        self.queue_btn = ui_glass.GlassButton(
+            tr("读取 QQ 音乐列表"), variant=ui_glass.GLASS)
+        self.queue_btn.setObjectName("ghost")
+        self.queue_btn.setFixedHeight(34)
+        self.queue_btn.clicked.connect(self.queue_requested.emit)
+        queue_row.addWidget(self.queue_btn)
+        queue_row.addStretch(1)
+        panel_lay.addLayout(queue_row)
         self.compliance = QLabel(tr("仅导入歌单信息，不获取音乐音频或版权歌词。"))
         self.compliance.setObjectName("playlistCompliance")
         self.compliance.setWordWrap(True)
@@ -3359,10 +3990,24 @@ class PlaylistPage(QWidget):
         self.section = QLabel(tr("我的歌单"))
         self.section.setObjectName("playlistSection")
         head.addWidget(self.section)
-        head.addStretch(1)
-        self.count = QLabel("0")
+        # 曲目数量跟着标题走：放在最右边的按钮之后，孤零零一个「3」
+        # 会被读成分页页码。
+        self.count = QLabel(tr("共 0 首"))
         self.count.setObjectName("playlistCount")
         head.addWidget(self.count)
+        head.addStretch(1)
+        self.prev_btn = ui_glass.GlassButton(
+            tr("上一首"), variant=ui_glass.GLASS)
+        self.prev_btn.setObjectName("ghost")
+        self.prev_btn.setFixedHeight(30)
+        self.prev_btn.clicked.connect(self.prev_requested.emit)
+        self.next_btn = ui_glass.GlassButton(
+            tr("下一首"), variant=ui_glass.GLASS)
+        self.next_btn.setObjectName("ghost")
+        self.next_btn.setFixedHeight(30)
+        self.next_btn.clicked.connect(self.next_requested.emit)
+        head.addWidget(self.prev_btn)
+        head.addWidget(self.next_btn)
         root.addLayout(head)
 
         self.scroll = QScrollArea()
@@ -3405,14 +4050,20 @@ class PlaylistPage(QWidget):
         desc.setObjectName("playlistEmptyDesc")
         desc.setAlignment(Qt.AlignCenter)
         desc.setWordWrap(True)
-        button = QPushButton(self._tr("导入歌单"))
+        # wordWrap 的 QLabel 在 AlignCenter 布局里会被 sizeHint 压窄，
+        # 断成「…歌词 / 页。」孤字行；给定最小宽度让整句一行放下。
+        desc.setMinimumWidth(340)
+        button = ui_glass.GlassButton(
+            self._tr("导入歌单"), variant=ui_glass.ACCENT)
         button.setObjectName("primary")
         button.setFixedHeight(40)
         button.clicked.connect(self._import_file)
+        if self._theme is not None:
+            button.set_theme(self._theme)
         lay.addWidget(icon)
         lay.addWidget(title)
         lay.addWidget(desc)
-        lay.addWidget(button)
+        lay.addWidget(button, 0, Qt.AlignHCenter)
         self.list_lay.addWidget(card)
         self.list_lay.addStretch(1)
 
@@ -3432,6 +4083,29 @@ class PlaylistPage(QWidget):
             return False
         return self._track_key(track) == self._track_key(self._selected_track)
 
+    def set_queue_loading(self, loading: bool):
+        self.queue_btn.setEnabled(not loading)
+        self.queue_btn.setText(
+            self._tr("正在读取 QQ 音乐列表…") if loading
+            else self._tr("读取 QQ 音乐列表"))
+
+    def set_theme(self, theme):
+        self._theme = theme
+        for button in (self.import_btn, self.file_btn, self.cancel_btn,
+                       self.queue_btn, self.prev_btn, self.next_btn):
+            button.set_theme(theme)
+        self.refresh()
+
+    def show_notice(self, text: str, error: bool = False):
+        if not text:
+            self.error.hide()
+            self.success.hide()
+            return
+        label = self.error if error else self.success
+        label.setText(text)
+        (self.success if not error else self.error).hide()
+        label.show()
+
     def _set_import_ready(self):
         self.url_input.setProperty("error", "0")
         self.url_input.style().unpolish(self.url_input)
@@ -3444,11 +4118,12 @@ class PlaylistPage(QWidget):
 
     def set_tracks(self, tracks):
         self._tracks = list(tracks or [])
+        was_loading = self._state == "loading"
         self._state = "tracks" if self._tracks else "empty"
         self.error.hide()
         self._set_import_ready()
         self._clear_list()
-        self.count.setText(str(len(self._tracks)))
+        self.count.setText(self._tr("共 %d 首") % len(self._tracks))
         if self._tracks:
             if len(self._tracks) == 1:
                 self.success.setText(self._tr("已导入 1 首曲目"))
@@ -3461,6 +4136,7 @@ class PlaylistPage(QWidget):
         if not self._tracks:
             self._show_empty()
             return
+        rows = []
         for track in self._tracks:
             row = PlaylistRowButton(track, self._tr, self._cover_loader,
                                     self._lyrics_loader)
@@ -3468,7 +4144,13 @@ class PlaylistPage(QWidget):
             row.clicked.connect(lambda checked=False, row_=row:
                                 self._select_row(row_))
             self.list_lay.addWidget(row)
+            rows.append(row)
         self.list_lay.addStretch(1)
+        if was_loading:
+            # 骨架 → 列表不能硬切：曲目依次落位（每行错 18ms），
+            # 让人看到「骨架被真实条目替换」，而不是页面闪了一下。
+            for i, row in enumerate(rows[:14]):
+                _soft_appear(row, 160, 18 * i)
 
     def _select_row(self, row):
         self._set_selected(row.track)
@@ -3489,32 +4171,17 @@ class PlaylistPage(QWidget):
         self.import_btn.setEnabled(False)
         self.file_btn.setEnabled(False)
         self.import_btn.setText(self._tr("正在导入…"))
-        self.cancel_btn.show()
         self._clear_list()
-        for _ in range(3):
-            skeleton = QFrame()
-            skeleton.setObjectName("playlistSkeleton")
-            skeleton.setFixedHeight(56)
-            lay = QHBoxLayout(skeleton)
-            lay.setContentsMargins(12, 0, 12, 0)
-            lay.setSpacing(12)
-            cover = QLabel()
-            cover.setObjectName("playlistSkeletonCover")
-            cover.setFixedSize(40, 40)
-            lines = QVBoxLayout()
-            lines.setSpacing(8)
-            first = QLabel()
-            first.setObjectName("playlistSkeletonLine")
-            first.setFixedHeight(12)
-            second = QLabel()
-            second.setObjectName("playlistSkeletonLine")
-            second.setFixedHeight(12)
-            lines.addWidget(first)
-            lines.addWidget(second)
-            lay.addWidget(cover)
-            lay.addLayout(lines, 1)
-            self.list_lay.addWidget(skeleton)
+        # 三行骨架 + 扫光：静态骨架读不出「正在加载」，扫光才读得出。
+        skeleton = SkeletonList(self, rows=3, row_h=56)
+        skeleton.set_theme(self._theme)
+        self.list_lay.addWidget(skeleton)
         self.list_lay.addStretch(1)
+        # 骨架淡入而不是顶掉旧列表：否则一眼看过去像「列表没了」。
+        _soft_appear(skeleton, 160)
+        if self.cancel_btn.isHidden():
+            self.cancel_btn.show()
+            _soft_appear(self.cancel_btn, 130)
 
     def set_error(self, text):
         self.set_tracks([])
@@ -3523,7 +4190,12 @@ class PlaylistPage(QWidget):
         self.url_input.style().unpolish(self.url_input)
         self.url_input.style().polish(self.url_input)
         self.error.setText(text)
-        self.error.show()
+        if self.error.isHidden():
+            self.error.show()
+            _soft_appear(self.error, 140)
+        # 失败后把光标放回输入框：用户下一步要么改链接、要么直接回车重试，
+        # 不该再让他自己找一遍那个框。
+        self.url_input.setFocus(Qt.OtherFocusReason)
 
     def _cancel_import(self):
         self._cancelled = True
@@ -3582,7 +4254,7 @@ class PlaylistPage(QWidget):
                 "无法读取这个歌单。请使用 M3U/M3U8 或支持平台的公开歌单链接。"))
             return
         try:
-            parsed = urllib.parse.urlparse(url)
+            parsed = parse_playlist_url(url)
         except ValueError:
             self.set_error(self._tr(
                 "无法读取这个歌单。请使用 M3U/M3U8 或支持平台的公开歌单链接。"))
@@ -3653,8 +4325,47 @@ class PlaylistPage(QWidget):
 
 
 HistoryPage = PlaylistPage
+
+
+class _PageVeil(QWidget):
+    """页面切换时盖在内容区上的一层纯色纱（只画颜色，不拦鼠标）。
+
+    比整页透明度动画便宜得多：它不改变页面的渲染路径，所以文字不会发虚，
+    也不会留下上一页的残影。
+    """
+
+    def __init__(self, parent=None, color=None):
+        super().__init__(parent)
+        self._color = QColor(color) if color is not None else tints.white(255)
+        self._level = 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def set_color(self, color):
+        self._color = QColor(color)
+        self.update()
+
+    def set_level(self, level):
+        self._level = max(0.0, min(1.0, float(level)))
+        self.update()
+
+    def level(self) -> float:
+        return self._level
+
+    def paintEvent(self, _e):
+        if self._level <= 0.01:
+            return
+        col = QColor(self._color)
+        col.setAlpha(int(255 * self._level))
+        p = QPainter(self)
+        p.fillRect(self.rect(), col)
+        p.end()
+
+
 class MainPlayerWindow(QWidget):
     closed = Signal()
+    qq_queue_ready = Signal(object)
 
     def __init__(self, overlay):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Window)
@@ -3676,6 +4387,8 @@ class MainPlayerWindow(QWidget):
         self._last_recent = 0.0
         self._playlist_track = None
         self._drag = None
+        # 歌词刻度带的缓存键：(id(lines), len(lines), int(duration))
+        self._ticks_key = None
         self._build()
         self._apply_style()
         self.refresh_all()
@@ -3690,7 +4403,7 @@ class MainPlayerWindow(QWidget):
         manager = getattr(self.ov, "theme_manager", None)
         if manager is not None and not isValid(manager):
             manager = None
-        reduce_motion = True if self.ov.cfg.get("reduce_motion") else None
+        reduce_motion = False
         if manager is None:
             theme_id = str(self.ov.cfg.get("theme_id") or "ink")
             appearance = str(self.ov.cfg.get("appearance") or "system")
@@ -3734,6 +4447,7 @@ class MainPlayerWindow(QWidget):
         self.titlebar.maximize_requested.connect(self._toggle_max)
         self.titlebar.close_requested.connect(self.close)
         self.titlebar.mini_requested.connect(self.enter_mini)
+        self.titlebar.saver_requested.connect(self.ov.open_saver)
         sl.addWidget(self.titlebar)
 
         body = QWidget()
@@ -3755,15 +4469,28 @@ class MainPlayerWindow(QWidget):
         self.now.seek_requested.connect(self._seek)
         self.now.immersive_requested.connect(self.toggle_immersive)
         self.report = ReportPage(self._tr)
-        self.report.clear_requested.connect(self._clear_listening)
+        self.report.play_requested.connect(lambda: self.navigate("now"))
         self.playlist = PlaylistPage(
             self._tr,
             cover_loader=_history_cover_loader,
             lyrics_loader=self._playlist_lyrics_loader)
         self.history = self.playlist
         self.playlist.track_selected.connect(self._open_playlist_track)
+        self.playlist.queue_requested.connect(self._load_qq_queue)
+        self.playlist.prev_requested.connect(
+            lambda: self.ov.media_command("prev"))
+        self.playlist.next_requested.connect(
+            lambda: self.ov.media_command("next"))
+        self.qq_queue_ready.connect(self._on_qq_queue)
         self.settings_page = SettingsPage(self.ov, self._tr)
-        self.stack.addWidget(self.now)
+        # 与设置页/报告页同一层级：外层是壳底（浅绿/白），舞台是内嵌的圆角卡片。
+        self.now_host = QWidget()
+        self.now_host.setObjectName("nowHost")
+        _nhl = QVBoxLayout(self.now_host)
+        _nhl.setContentsMargins(16, 16, 16, 16)
+        _nhl.setSpacing(0)
+        _nhl.addWidget(self.now)
+        self.stack.addWidget(self.now_host)
         self.stack.addWidget(self.report)
         self.stack.addWidget(self.history)
         self.stack.addWidget(self.settings_page)
@@ -3781,13 +4508,34 @@ class MainPlayerWindow(QWidget):
 
     def _push_theme(self, theme):
         for widget in (self.titlebar, self.sidebar, self.now, self.grip,
-                       self.settings_page):
+                       self.settings_page, self.report, self.playlist):
             setter = getattr(widget, "set_theme", None)
             if callable(setter):
                 setter(theme)
         self.report.spark.set_theme(theme)
+        self._sync_glass_motion(theme)
+
+    def _sync_glass_motion(self, theme):
+        """Glass buttons animate; reduced-motion switch was removed on purpose."""
+        # 「减少动态效果」开关已移除：动效始终开启，不再跟随系统/配置关闭。
+        duration = int(getattr(theme, "m_fast", 140))
+        for button in self.findChildren(ui_glass.GlassButton):
+            button.set_motion(duration)
+        # 歌词滚动同样始终保留动效。
+        try:
+            self.now.canvas.set_reduce_motion(False)
+        except (AttributeError, RuntimeError):
+            pass
 
     def _apply_theme(self, theme):
+        # 自绘动画（呼吸点、星空、流光、点阵）统一读这个开关；系统「减少动画」
+        # 打开时它们必须静止，否则等于绕过了无障碍设置。
+        manager = getattr(self, "_theme_manager", None)
+        if manager is not None:
+            try:
+                leibox.set_reduce_motion(bool(manager.reduce_motion()))
+            except (RuntimeError, AttributeError):
+                pass
         self._apply_style()
         self._refresh_now(force=True)
         # The standalone overlay settings window is a separate top-level
@@ -3819,7 +4567,7 @@ class MainPlayerWindow(QWidget):
         self.settings_page.retranslate()
         self.now.immersive_btn.setText(
             self._tr("退出沉浸") if self._immersive else self._tr("沉浸歌词"))
-        self.now.immersive_btn.adjustSize()
+        self.now._fit_immersive_button()
         self.now.immersive_btn.move(
             self.now.width() - self.now.immersive_btn.width() - 24, 16)
         self.navigate(self._page)
@@ -3827,12 +4575,15 @@ class MainPlayerWindow(QWidget):
     def navigate(self, key: str):
         self._page = key
         self.sidebar.set_active(key)
+        # 标题栏左上角永远是「图标 + 应用名」，页面名只作弱化 crumb。
+        self.titlebar.page_label.setVisible(key != "report")
+        _names = {"now": "正在播放", "report": "听歌报告", "history": "歌单", "settings": "设置"}
+        self.setWindowTitle(self._tr("桌面歌词") + " · " + self._tr(_names.get(key, "正在播放")))
         if key == "now":
-            self.stack.setCurrentWidget(self.now)
+            self.stack.setCurrentWidget(self.now_host)
             self.titlebar.page_label.setText(self._tr("正在播放"))
         elif key == "report":
             self.stack.setCurrentWidget(self.report)
-            self.titlebar.page_label.setText(self._tr("听歌报告"))
             try:
                 self.ov.listen_tracker.flush()
             except Exception:
@@ -3845,34 +4596,86 @@ class MainPlayerWindow(QWidget):
             self._refresh_history()
         elif key == "settings":
             self.stack.setCurrentWidget(self.settings_page)
-            self.titlebar.page_label.setText(self._tr("设置"))
+            self.titlebar.page_label.setText(self._tr("桌面歌词设置"))
         self._animate_page(self.stack.currentWidget())
 
     def _animate_page(self, page):
+        """页面切换：内容区盖一层主题底色纱，140ms 淡出。
+
+        早先用整页 QGraphicsOpacityEffect 做 180ms 淡入：那会把页面渲染到离屏表面，
+        文字发虚，切歌单时上一页的舞台还会幽灵一样叠在新页面上。改成在 stack 上盖
+        一层纯色纱——不经过离屏渲染，没有残影，切换仍是「一次性落定」而不是硬切。
+        """
         if page is None:
             return
-        manager = getattr(self, "_theme_manager", None)
-        duration = manager.duration("m_base") if manager is not None else 180
-        effect = page.graphicsEffect()
-        if not isinstance(effect, QGraphicsOpacityEffect):
-            effect = QGraphicsOpacityEffect(page)
-            page.setGraphicsEffect(effect)
         old = getattr(page, "_page_anim", None)
         if old is not None:
             try:
                 old.stop()
             except RuntimeError:
                 pass
-        if duration <= 0:
+            page._page_anim = None
+        if page.graphicsEffect() is not None:
             page.setGraphicsEffect(None)
+
+        veil = self._page_veil()
+        if veil is None:
             return
-        anim = QPropertyAnimation(effect, b"opacity", page)
-        anim.setDuration(duration)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.finished.connect(lambda p=page: self._finish_page_anim(p))
-        anim.start()
-        page._page_anim = anim
+        duration = self._page_fade_ms()
+        veil.setGeometry(self.stack.rect())
+        veil.set_color(self._page_veil_color())
+        veil.raise_()
+        self._veil_anim.stop()
+        if duration <= 0:
+            veil.hide()
+            return
+        veil.set_level(0.13)
+        veil.show()
+        self._veil_anim.setDuration(duration)
+        self._veil_anim.setStartValue(0.13)
+        self._veil_anim.setEndValue(0.0)
+        self._veil_anim.start()
+
+    def _page_fade_ms(self) -> int:
+        manager = getattr(self, "_theme_manager", None)
+        if manager is not None:
+            try:
+                if manager.reduce_motion():
+                    return 0
+            except (RuntimeError, AttributeError):
+                pass
+        return 140
+
+    def _page_veil_color(self):
+        theme = None
+        manager = getattr(self, "_theme_manager", None)
+        if manager is not None:
+            try:
+                theme = manager.current()
+            except (RuntimeError, AttributeError):
+                theme = None
+        appearance = str(getattr(theme, "appearance", "dark") or "dark")
+        # 纱取页面底色的「反向」：深色页盖白、浅色页盖黑。同色纱盖在同色页面上
+        # 完全看不见（实测切换过渡 0% 变化），反向的薄纱才读得出「落定」。
+        return tints.white(255) if appearance == "dark" else tints.black(255)
+
+    def _page_veil(self):
+        veil = getattr(self, "_veil", None)
+        if veil is not None:
+            try:
+                veil.isVisible()
+                return veil
+            except RuntimeError:
+                self._veil = None
+        veil = _PageVeil(self.stack, tints.STAGE_BASE)
+        anim = QVariantAnimation(self)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda v: veil.set_level(float(v)))
+        anim.finished.connect(veil.hide)
+        self._veil = veil
+        self._veil_anim = anim
+        veil.hide()
+        return veil
 
     def _finish_page_anim(self, page):
         """Drop the opacity effect once the fade ends.
@@ -3893,7 +4696,7 @@ class MainPlayerWindow(QWidget):
         self.navigate("report")
 
     def open_history_track(self, track):
-        self.navigate("history")
+        self.navigate("now")
 
     def _open_settings(self):
         self.navigate("settings")
@@ -3906,8 +4709,7 @@ class MainPlayerWindow(QWidget):
         self.hide()
         self.ov.show()
         try:
-            self.ov.tray.showMessage(self._tr("桌面歌词"), self._tr("已切换到迷你歌词"),
-                                     self.ov.tray.Information, 1500)
+            self.ov._notify(self._tr("桌面歌词"), self._tr("已切换到迷你歌词"))
         except Exception:
             pass
 
@@ -3916,19 +4718,27 @@ class MainPlayerWindow(QWidget):
         if self._immersive:
             self.navigate("now")
             self.sidebar.hide()
-            self.titlebar.page_label.hide()
+            self.titlebar.hide()
             if not self.isFullScreen():
                 self.showFullScreen()
         else:
+            # 先恢复舞台内部控件，再退出全屏，避免 showNormal 触发的 resize
+            # 仍按沉浸布局排版，把封面和播放条压在隐藏状态。
+            self.now.set_immersive(False)
             self.sidebar.show()
-            self.titlebar.page_label.show()
+            self.titlebar.show()
             if self.isFullScreen():
                 self.showNormal()
             else:
                 self.show()
+            self.now.set_immersive(False)
+            self.now._apply_layout()
+            self.sidebar.raise_()
+            self.titlebar.raise_()
+        self.now.set_immersive(self._immersive)
         self.now.immersive_btn.setText(self._tr("退出沉浸") if self._immersive
                                        else self._tr("沉浸歌词"))
-        self.now.immersive_btn.adjustSize()
+        self.now._fit_immersive_button()
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape and self._immersive:
@@ -3960,6 +4770,34 @@ class MainPlayerWindow(QWidget):
         if callable(getattr(service, "load_cached", None)):
             return service.load_cached(title, artist)
         return [], {}
+
+    def _load_qq_queue(self):
+        self.playlist.set_queue_loading(True)
+        self.playlist.show_notice("")
+
+        def work():
+            try:
+                res = self.ov.read_qq_queue()
+            except Exception:
+                res = {"ok": False, "reason": "exception"}
+            self.qq_queue_ready.emit(res)
+
+        threading.Thread(target=work, daemon=True, name="qq-queue-ui").start()
+
+    def _on_qq_queue(self, res):
+        self.playlist.set_queue_loading(False)
+        res = res or {}
+        if not res.get("ok"):
+            self.playlist.show_notice(
+                self._tr("请先打开 QQ 音乐「播放队列」"), error=True)
+            return
+        rows = res.get("rows") or []
+        tracks = [{"title": row["title"], "artist": row.get("artist") or "",
+                   "duration": 0.0, "cover": "", "source": "qqqueue"}
+                  for row in rows]
+        self.playlist.set_tracks(tracks)
+        self.playlist.show_notice(
+            self._tr("已读取 %d 首（仅展示，切歌请用上/下一首）") % len(tracks))
 
     def _open_playlist_track(self, track):
         self._playlist_track = track
@@ -4047,11 +4885,18 @@ class MainPlayerWindow(QWidget):
         song = self._playlist_track or self.ov.song or {}
         title = song.get("title") or ""
         artist = song.get("artist") or ""
-        key = (title, artist, id(self.ov.lines), len(self.ov.lines))
+        song_key = (title, artist)
+        # 歌词 / 封面也算进 key：异步到达时能立刻刷新到主窗口，
+        # 不需要用户手动去点「重新获取」。
+        key = (song_key, id(self.ov.cover_pix),
+               id(self.ov.lines), len(self.ov.lines))
         if not force and key == self._last_track:
             return
+        # 只有真正换歌才重置进度；只是歌词/封面补到达时，进度条保持不动。
+        changed_song = force or song_key != getattr(self, "_last_song_key", None)
+        self._last_song_key = song_key
         self._last_track = key
-        self.now.update_track(song, self.ov.cover_pix)
+        self.now.update_track(song, self.ov.cover_pix, reset_progress=changed_song)
         self.now.set_accent(self.ov.accent1)
         trans = {}
         try:
@@ -4064,8 +4909,8 @@ class MainPlayerWindow(QWidget):
                 empty_message_key = "正在播放"
                 empty_description_key = ""
             else:
-                empty_message_key = "未找到本地歌词"
-                empty_description_key = "请添加本地歌词文件后再试。"
+                empty_message_key = "未找到歌词"
+                empty_description_key = "换个歌名或稍后重试。"
             self.now.canvas.set_lyrics(lines, trans, song,
                                        empty_message_key=empty_message_key,
                                        empty_description_key=empty_description_key)
@@ -4073,10 +4918,33 @@ class MainPlayerWindow(QWidget):
             self.now.canvas.set_lyrics(
                 self.ov.lines or [], trans, song,
                 empty_message_key="等待播放",
-                empty_description_key="在任意接入系统媒体控制的播放器中开始播放")
+                empty_description_key="在任意播放器中开始播放即可显示歌词")
+
+    def _sync_ribbon_ticks(self, lines, duration):
+        """把歌词时间戳喂给底部刻度带。
+
+        16ms 心跳下这个方法每帧都会跑，所以必须尽早短路：只有歌词列表身份、
+        行数或整秒时长变了才重算（排序 200 行不贵，但每秒 60 次就是白烧）。
+        """
+        try:
+            dur = max(0.0, float(duration or 0.0))
+        except (TypeError, ValueError):
+            dur = 0.0
+        key = (id(lines), len(lines), int(dur))
+        if key == self._ticks_key:
+            return
+        self._ticks_key = key
+        self.now.ribbon.set_lines(lines, dur)
 
     def _tick(self):
         try:
+            # 歌词逐字高亮跟着 90ms 心跳走只有 11fps，肉眼看就是"卡"。
+            # 播放中且停在歌词页时提到 ~60fps；其它页面回到低频巡检，
+            # 避免空转整窗重绘。
+            want = 16 if (self._page == "now"
+                          and self.ov.status == "PLAYING") else 90
+            if self._timer.interval() != want:
+                self._timer.setInterval(want)
             song = self.ov.song or {}
             title = song.get("title") or ""
             if not title:
@@ -4092,6 +4960,7 @@ class MainPlayerWindow(QWidget):
             self.now.update_progress(pos, duration, playing)
             idx = -1
             lines = self.ov.lines or []
+            self._sync_ribbon_ticks(lines, duration)
             lyric_pos = self.ov._lyric_pos()
             for i, (t, _txt) in enumerate(lines):
                 if float(t) <= lyric_pos:
@@ -4112,10 +4981,11 @@ class MainPlayerWindow(QWidget):
                              self._tr("歌词已同步")), playing)
             if time.monotonic() - self._last_recent > 10.0:
                 self._refresh_recent()
+                if self._page == "history":
+                    self._refresh_history()
                 if self._page == "report":
                     self._refresh_report()
-                elif self._page == "history":
-                    self._refresh_history()
+
         except Exception:
             pass
 
@@ -4127,4 +4997,3 @@ class MainPlayerWindow(QWidget):
         self._release_theme_manager()
         self.closed.emit()
         super().closeEvent(e)
-

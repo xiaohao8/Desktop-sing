@@ -1,4 +1,4 @@
-Desktop-sing 2.0.10 Privacy Statement
+Desktop-sing 2.1.0 Privacy Statement
 (Last updated: 2026-11-24)
 
 We understand how important your personal information is to you. Desktop-sing is a local
@@ -23,7 +23,14 @@ this statement.
    4. System media information: the title, artist and playback position of the current track,
       read through the Windows System Media Transport Controls (SMTC). This is a local system
       capability provided by Windows. The software only reads information about media that is
-      currently playing; it does not read your music files.
+      currently playing; it does not read your music or audio files.
+   5. Local lyrics folder (optional): only after you explicitly choose a folder in Settings
+      does the software read .lrc / .yrc / .krc text files inside it to display lyrics. The
+      folder path is stored in config.json; the text is read locally and is never uploaded,
+      and files outside the chosen folder are not scanned.
+   6. Hide lyrics from screenshots & recording (optional, off by default): only calls the
+      Windows window-capture exclusion API so the lyrics window is left out of screenshots and
+      recordings. No screen content is read, stored, or uploaded.
 
 3. What network requests the software makes (download only, never upload)
    1. Lyric retrieval: queries the **public lyric endpoints** of QQ Music, NetEase Cloud Music,

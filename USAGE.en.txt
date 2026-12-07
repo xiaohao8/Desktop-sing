@@ -29,6 +29,18 @@ Note: the application interface supports Simplified Chinese, Traditional Chinese
   starting.
 - No lyrics? Lyrics come from public endpoints. Instrumental tracks and obscure songs may have none.
   Right-click and use "Re-fetch lyrics" to try again.
+- Wrong lyrics or the wrong live/cover version? Open "Search lyrics manually" from the tray or
+  Settings, edit the title/artist, filter by source or word-timed only, compare the candidate
+  previews, then choose "Use this version". The choice is remembered per track. If a local `.lrc` stores the original and the translation
+  at the same timestamp, they are split into separate lyric and translation rows. If the track
+  changes while the search window is open, the old candidates are cleared and the fields update
+  to the current track, so last track's lyrics cannot be pinned to the new one.
+- Don't want the lyrics in screenshots or recordings? Settings → Overlay → "Hide lyrics from
+  screenshots & recording". Requires Windows 10 2004 or newer; if unsupported, the switch turns
+  itself back off with a notice.
+- Want to use your own lyric files? Go to Settings -> Lyrics sync -> "Local lyrics folder
+  (optional)" and pick a folder. Its .lrc / .yrc / .krc files are used first and work offline.
+  Only that folder is read; nothing is uploaded.
 - Want a different font? Settings panel -> Font library. One click downloads MiSans and others into
   %APPDATA%\Desktop-sing\ on your own machine. Nothing is uploaded.
 - Want a listening report? Open "Listening report" in the player sidebar for monthly/today totals,

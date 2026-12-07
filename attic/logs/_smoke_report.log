@@ -1,0 +1,207 @@
+[1] 逐字时间轴 / 翻译映射
+  ok  - char spans
+  ok  - trans map 非空
+  ok  - trans 命中行1
+[2] 长句自适应字号
+  ok  - fit_font 会缩小
+[3] 5 种样式渲染（翻译 / 时间 / 光晕全开）
+  ok  - render all styles
+[4] 布局尺寸：开翻译后应变高
+  ok  - trans 增高
+[5] 新开关 / 锁定 / 热键
+  ok  - toggles
+  ok  - 锁定阻止拖动
+[6] 悬浮控制条 6 格命中
+  ok  - ctrl 6 格
+[7] 暂停自动淡出
+  ok  - 暂停淡出
+[8] 时间格式
+  ok  - fmt_time
+[9] 设置面板构建 / 换肤 / 刷新
+  ok  - settings panel
+[9b] 设置面板原生可见性兜底（SW_HIDE 启动时 Win32 补显示）
+  ok  - panel native visibility fallback
+[10] 驱动主循环 _on_frame（黑胶 / 光晕 / 切行动画）
+  ok  - drive frames
+[11] 9 种逐字动画逐帧渲染（含扇形 / 波浪 / 打字机 / 弹跳）
+  ok  - all anim styles
+[12] 空态（无歌）渲染
+  ok  - empty render
+[13] 字体库：状态 / 族名匹配 / 下载入口
+  ok  - font library
+[13b] 字体回退链：韩文/日文缺字不再画成方块
+  ok  - font fallback
+[14] 氛围屏保：黑底渲染 / 漂移不越界 / 输入即退
+  ok  - ambient saver
+[14b] 空闲阈值自动进屏保 → 关闭回环
+  ok  - idle -> saver
+[15] 系统能力：空闲 / 锁屏 / 保活命令 / 菜单皮肤
+  ok  - system helpers
+[16] 开关 / 分段选择器组件
+  ok  - switch / segmented
+[16b] 鼠标点击不留主色焦点环（开关残影回归）
+  ok  - focus ring ghost
+[16c] 网易云不注册 SMTC 时的窗口标题兜底源
+  ok  - title fallback source
+[16d] 网易云 elog 播放事件解析（无 SMTC / 无插件）
+  ok  - netease log source
+[16e] 播放位置时间轴估计（快照 + 时间戳 → 此刻位置）
+  ok  - timeline model
+[16f] QQ 音乐自动校准判定（沿用手动校准的门槛，一条不放宽）
+  ok  - qq autocal gate
+[16g] 播放器切换：SMTC 挂着陈旧会话时以「真正在播的」为准
+  ok  - stale session override
+[16i] 死会话要让位并「粘住」（防两个播放器横跳）
+  ok  - stale session sticky
+[16j] 选源评分决策表（五个历史 bug 各一条）
+  ok  - source ranking
+[16k] 仲裁随机压力测试（600 拍，不横跳）
+  ok  - source soak
+[16l] 单曲偏移记忆
+  ok  - song offset store
+[16m] QQ 进度条点击跳转（几何与判别）
+  ok  - qq click seek math
+[16n] 截断歌词缓存必须被丢弃（180度 / 孙燕姿 实测）
+  ok  - lyric cache truncated
+[16o] 手动指定歌词源（换一个歌词源）
+  ok  - lyric source choice
+[16p] 候选表与候选级 pin（错版本的正解）
+  ok  - lyric candidates
+[16q] 对不上时长就自动切换（无声，不靠用户点）
+  ok  - lyric auto switch
+[16r] 时间轴速率学习 + 回跳抑制
+  ok  - timeline rate and jitter
+[16s] 快捷键相对 seek（默认关，纯逻辑 + 前台闸门）
+  ok  - hotkey seek logic
+[16t] 满配短版本不得触发提前收工（否则正确版本被挤掉）
+  ok  - lyric no early exit on bad
+[16u] 版本判据 / 快捷键计划的边界
+  ok  - version edge cases
+[16v] 只缓存对得上时长的版本（防反复丢弃重取）
+  ok  - lyric no cache broken
+[16w] 句间空隙降帧重绘（省 CPU，不误延迟下一句）
+  ok  - adaptive repaint rate
+[16x] 轮廓缓存像素等值硬验（不一致就不该合入）
+  ok  - halo cache pixel equal
+[16y] Lyricify 匹配打分引擎（真实歌对表驱动）
+  ok  - lyric match engine
+[16z] 网易 eapi 逆向模块（加密格式 / YRC 解析 / 商店门控，均不联网）
+  ok  - netease reverse module
+[16aa] 统一歌词模型：往返无损 + 结构正确（P3.1，未接线）
+  ok  - lyric model roundtrip
+[16ab] 常驻歌词窗尊重系统「减少动画」（SKILL 无障碍项）
+  ok  - reduce motion gating
+[16h] 进度跳转要回读确认（SMTC 会谎报成功）
+  ok  - seek verify
+[17] 播放进度锚点连续性（切主题/跳变不抖、不丢同步）
+  ok  - anchor continuity
+[17b] 上报冻结免疫：播放器 pos 不动而音乐在放，外推不得被反复拽回
+  ok  - frozen report immunity
+[17b2] 歌词页滚动：方向 / 范围 / 点选定位 / 平滑（2026-11-28）
+  ok  - lyric scroll model
+[17c] _live_pos 只补 SMTC 快照年龄：新鲜快照外推、陈旧/异常时间戳直传
+  ok  - live pos snapshot age
+[17c2] 采集轮询粒度：播放中必须远快于换行间隔，暂停保持低频
+  ok  - poll cadence
+[17c3] SMTC 僵死桥接：本轮状态必须保留 PLAYING，不能被二次读取覆盖
+  ok  - zombie status precedence
+[17c3b] 反向桥接：SMTC 报 PLAYING 但实际已停 ⇒ 判定真暂停（2026-11-28）
+  ok  - stuck playing reverse bridge
+[17c3c] is_process_silent：只在拿到肯定证据时才判静音
+  ok  - process silence evidence
+[17c3d] 反向桥接端到端：暂停后歌词必须真冻结，且不得误伤正常播放
+  ok  - stuck playing end-to-end
+[17c4] QQ 音乐进度校准：解析 / 选值 / 保护期
+  ok  - qq calib parse
+  ok  - qq calib pick
+  ok  - qq calib flip refine
+  ok  - qq calib guard
+  ok  - qq calib apply + guard
+  ok  - qq calib rejects mismatch
+  ok  - qq probe gate
+  ok  - qq bar ratio
+  ok  - qq bar candidate
+  ok  - qq bar position
+  ok  - qq bar rate
+  ok  - qq calib menu entries
+  ok  - qq calib action wiring
+  ok  - qq calib dialog content
+[17d] 幽灵会话规避：_lut_age 与 _pick_session 新鲜度排序
+  ok  - ghost session pick
+[17e] 播放状态归一化：winrt 新投影 str() 是裸数字，必须认 .name
+  ok  - status name both projections
+[18] 字体库国内镜像回退（主站挂 → 落镜像；全挂 → 抛错）
+  ok  - font mirror fallback
+[19] 屏保四风格渲染（粒子 / 极简 / 音浪 / 星轨，均纯黑底不烧屏）
+  ok  - saver styles
+[19b] 屏保版式门禁：文字不被动画遮挡 / 不越安全边距 / AOD 换位行程不为 0
+  ok  - saver layout guard
+[20] 屏保风格切换即时生效（面板实时预览 / 托盘单选同步）
+  ok  - saver switch
+[21] 逐字时间轴：未覆盖的字必须在本行结束前唱完（不能只亮前几个字就跳行）
+  ok  - char span bounds
+[22] 升级接管：restart.sig 写入后旧实例应退出让位（删哨兵 + 写停机哨兵）
+  ok  - takeover signal
+[23] 歌词格式识别 / 时间轴工具 / 酷狗 KRC（借鉴 Lyricify-Lyrics-Helper）
+  ok  - lyric formats / krc / tools
+[24] 歌词质量评分 / 清洗 / 繁简转换（借鉴 Lyricify 智能匹配引擎 + Lyrics Optimization）
+  ok  - lyric quality / clean / t2s
+[25] 摆放位置预设（借鉴 FluentFlyout 的可定制浮层位置）
+  ok  - position presets
+[26] 多源并行抓词：快源先到即用、慢源不得拖链路（打桩，不走网络）
+  ok  - parallel fetch
+  ok  - singer mismatch guard
+  ok  - version compare
+  ok  - info line filter
+  ok  - cache prune report
+  ok  - stale fetch guard
+  ok  - mismatch ui flow
+  ok  - async fetch ordering
+  ok  - config atomic write
+  ok  - font download security
+[27] 省电：隐藏即停帧、静止不空转重绘
+  ok  - idle power
+[28] UI 美化：柔和描边 / 下拉箭头 / 圆角裁图 / 分段轨道对比度
+  ok  - ui polish
+[28b] 浅色对比度门禁：歌词 / 译文 / 强调色 / 迷你按钮 / 分段轨道
+  ok  - light contrast gate
+[28c] 标题栏左上角：永远显示应用身份（图标 + 应用名），页面名只是 crumb
+  ok  - titlebar app identity
+[29] 菜单 / 弹层皮肤：右键菜单、托盘菜单、下拉弹层、对话框都不能漏成原生白底
+  ok  - popup skin
+[30] UI 质感：卡拉OK柔性波前 / 质感令牌一致 / 无占位符残留
+  ok  - ui texture
+[31] 配置沙箱：巡检临时改写配置后必须可靠还原
+[cfg] 锁的持有者（pid 999999）已不存在，抢占残留锁
+[cfg] 锁的持有者（pid ?）已不存在，抢占残留锁
+[cfg] !! 等锁超时，仍继续（另一个巡检可能正在跑，配置还原可能不准）
+  ok  - cfg sandbox
+[32] 悬停控制条避让 / 首句入场落点 / 换歌清残句
+  ok  - hover 控制条不压内容
+  ok  - 控制条是深色玻璃（非白块）
+  ok  - 加高动画不压内容（无塌陷）
+  ok  - 悬停加高不挪胶囊 / 光标轮询防抖
+  ok  - 首句入场落点
+  ok  - 纯音乐占位只在真没歌词时出现
+  ok  - 换歌清残句
+  ok  - 窗口夹回屏幕工作区
+[33] 悬停淡入启动脉冲不复位悬停态（控制条只展开一半）
+  ok  - 悬停淡入启动脉冲不复位悬停态
+[34] 窄窗悬停：胶囊两端都不得被窗口裁掉
+  ok  - 窄窗悬停胶囊不出窗
+[35] 配色主题：固定色板换肤 / 封面取色回落 / 色板点击 / 托盘勾选
+C:\Users\35436\Documents\GitHub\Desktop-sing-settings-ui\smoke_test.py:4797: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+  sw.mousePressEvent(_QME(QEvent.MouseButtonPress, pos,
+C:\Users\35436\Documents\GitHub\Desktop-sing-settings-ui\smoke_test.py:4799: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+  sw.mouseReleaseEvent(_QME(QEvent.MouseButtonRelease, pos,
+C:\Users\35436\Documents\GitHub\Desktop-sing-settings-ui\smoke_test.py:4817: DeprecationWarning: Function: 'QMouseEvent.QMouseEvent(QEvent.Type type, const QPointF &localPos, Qt.MouseButton button, QFlags<Qt.MouseButton> buttons, QFlags<Qt.KeyboardModifier> modifiers, const QPointingDevice *device)' is marked as deprecated, please check the documentation for more information.
+  sw.mouseReleaseEvent(_QME(QEvent.MouseButtonRelease,
+  ok  - 配色主题 v2.0
+[36] 原生守护进程接入：_app_command / --supervise 转发 / 保活回落
+  --  跳过互斥锁创建/释放断言：检测到真实实例在运行
+  ok  - 原生守护进程接入
+  ok  - 视频网站不进听歌统计
+  ok  - 预设演示数据自动清除
+[cfg] 测试配置已还原
+
+==== 结果: 全部通过 ====

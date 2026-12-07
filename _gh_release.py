@@ -15,6 +15,7 @@ import ctypes
 import json
 import mimetypes
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -41,16 +42,43 @@ class CREDENTIALW(ctypes.Structure):
 
 
 def read_token() -> str:
+    """凭据管理器里的 GitHub 令牌（多路兜底，见 _gh_push.read_token）。"""
     advapi = ctypes.WinDLL("Advapi32.dll")
-    pcred = ctypes.POINTER(CREDENTIALW)()
-    if not advapi.CredReadW(CRED_NAME, 1, 0, ctypes.byref(pcred)):
-        raise ctypes.WinError()
-    try:
-        c = pcred.contents
-        return ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)\
-            .decode("utf-16-le").rstrip("\x00")
-    finally:
-        advapi.CredFree(pcred)
+
+    def _cred(name):
+        pcred = ctypes.POINTER(CREDENTIALW)()
+        if not advapi.CredReadW(name, 1, 0, ctypes.byref(pcred)):
+            return None
+        try:
+            c = pcred.contents
+            return ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)\
+                .decode("utf-16-le").rstrip("\x00")
+        finally:
+            advapi.CredFree(pcred)
+
+    token = _cred(CRED_NAME)
+    if token:
+        return token.strip()
+
+    count = wintypes.DWORD()
+    pcreds = ctypes.POINTER(ctypes.POINTER(CREDENTIALW))()
+    if advapi.CredEnumerateW(None, 0x1, ctypes.byref(count), ctypes.byref(pcreds)):
+        try:
+            for i in range(count.value):
+                c = pcreds[i].contents
+                target = c.TargetName or ""
+                if target.startswith("git:https://") and "github.com" in target:
+                    blob = ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)\
+                        .decode("utf-16-le").rstrip("\x00").strip()
+                    if blob:
+                        return blob
+        finally:
+            advapi.CredFree(pcreds)
+
+    p = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+    if p.returncode == 0 and p.stdout.strip():
+        return p.stdout.strip()
+    raise ctypes.WinError()
 
 
 TOKEN = None

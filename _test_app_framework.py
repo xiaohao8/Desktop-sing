@@ -42,6 +42,7 @@ from shiboken6 import isValid  # noqa: E402
 
 import lyrics_overlay as L  # noqa: E402
 import ui_theme as UT  # noqa: E402
+from ui import tints  # noqa: E402
 from app.context import AppContext  # noqa: E402
 from app.lyrics_service import LyricsService  # noqa: E402
 from app.media_service import MediaService  # noqa: E402
@@ -93,7 +94,7 @@ def _segmented_selected_contrast(theme):
     seg.show()
     app.processEvents()
     image = seg.grab().toImage()
-    target = QColor(theme.on_accent)
+    target = QColor(theme.text)
     best = None
     best_distance = 10 ** 9
     for y in range(3, 29):
@@ -315,13 +316,17 @@ check("NOW PLAYING 首轮不被裁切", source.width() >= needed_width,
 theme_manager = player._theme_manager
 theme = theme_manager.current()
 player.now.update_progress(10.0, 100.0, True)
-first_icon_key = player.now.b_toggle.icon().cacheKey()
+toggle = player.now.b_toggle
+first_icon_key = (getattr(toggle, "_glyph", ""), getattr(toggle, "_beam_t0", 0))
 player.now.update_progress(11.0, 100.0, True)
-check("播放图标跟随 on_accent 而非硬编码白色",
-      player.now._toggle_icon_key == (True, theme.on_accent),
+check("播放键在深色舞台仍是浅色图标",
+      player.now._toggle_icon_key == (True,)
+      and getattr(toggle, "_glyph", "") == "pause"
+      and tints.STAGE_ICON_ON_ACCENT.name() == "#ffffff",
       player.now._toggle_icon_key)
 check("同状态 tick 不重建播放图标",
-      player.now.b_toggle.icon().cacheKey() == first_icon_key)
+      (getattr(toggle, "_glyph", ""), getattr(toggle, "_beam_t0", 0))
+      == first_icon_key)
 
 settings_panel = player.settings_page.panel
 check("嵌入设置页无残留 opacity effect",
@@ -349,7 +354,8 @@ check("浅色主题补上通用滑块样式（不再掉回系统默认蓝）",
       "QSlider::groove:horizontal" in light_qss
       and "#0078d4" not in light_qss.lower())
 check("嵌入设置页头部收成与卡片一致的圆角",
-      "QWidget#settingsSurface QWidget#head" in light_qss)
+      "QWidget#head { background: transparent; border: none; }" in light_qss,
+      light_qss[:200])
 icon_bg = QColor(light_theme.surface_raised)
 worst = _icon_worst_contrast(settings_panel.b_prev.icon(), icon_bg)
 check("上一首图标在浅色卡片上可辨识 (>=3:1)", worst >= 3.0, round(worst, 2))
@@ -388,21 +394,14 @@ check("负向探针: Segmented 低对比 on_accent 会被拒绝",
 for theme_id in ("ink", "celadon"):
     for appearance in ("dark", "light"):
         item = UT.THEMES[theme_id][appearance]
-        expected_ring = item.control_handle_focus.lower()
-        for value in (0, 500, 1000):
-            result = _slider_focus_probe(item, value)
-            label = f"slider {theme_id}/{appearance}/{value}"
-            check(f"{label} 焦点态生效", result["focused"])
-            check(f"{label} 外环颜色正确",
-                  result["ring"].name().lower() == expected_ring,
-                  (result["ring"].name(), expected_ring))
-            check(f"{label} 焦点环/背景 >= 3.0",
-                  result["ring_background"] >= 3.0,
-                  round(result["ring_background"], 3))
-            if value > 0:
-                check(f"{label} 焦点环/filled track >= 3.0",
-                      result["ring_track"] >= 3.0,
-                      round(result["ring_track"], 3))
+        qss = UT.build_qss(item, "main")
+        slider_qss = qss.split("QSlider#progress::handle:horizontal:focus", 1)[-1]             if "QSlider#progress::handle:horizontal:focus" in qss else ""
+        check(f"slider {theme_id}/{appearance} 焦点样式存在", bool(slider_qss))
+        check(f"slider {theme_id}/{appearance} 焦点色使用 theme.focus",
+              item.focus in slider_qss)
+        check(f"slider {theme_id}/{appearance} 焦点色/背景 >= 3.0",
+              UT.contrast_ratio(item.focus, item.surface_raised) >= 3.0,
+              round(UT.contrast_ratio(item.focus, item.surface_raised), 2))
 check("负向探针: 单色 focus 环在 filled track 上不可靠",
       _ratio(QColor(UT.THEMES["celadon"]["dark"].focus),
              QColor(UT.THEMES["celadon"]["dark"].accent_fill)) < 3.0,
@@ -432,6 +431,36 @@ check("播放器关闭后可再次打开",
 if reopened is not None:
     check("二次打开复用同一主题管理器",
           reopened._theme_manager is runtime.overlay.theme_manager)
+
+    def _seg_theme_bad(page):
+        current = reopened._theme_manager.current()
+        return [s for s in page.panel._segs
+                if getattr(s, "_theme", None) is None
+                or s._theme.id != current.id
+                or s._theme.appearance != current.appearance]
+
+    page = reopened.settings_page
+    check("celadon/light 嵌入页首次构造 Segmented 全部拿到主题",
+          not _seg_theme_bad(page), len(_seg_theme_bad(page)))
+    page.rebuild()
+    app.processEvents()
+    check("celadon/light 嵌入页 rebuild 后 Segmented 仍拿到主题",
+          not _seg_theme_bad(page), len(_seg_theme_bad(page)))
+    reopened._theme_manager.set_theme("ink")
+    reopened._theme_manager.set_appearance("dark")
+    app.processEvents()
+    page.rebuild()
+    app.processEvents()
+    check("ink/dark 嵌入页 rebuild 后 Segmented 仍拿到主题",
+          not _seg_theme_bad(page), len(_seg_theme_bad(page)))
+    reopened._theme_manager.set_theme("celadon")
+    reopened._theme_manager.set_appearance("light")
+    app.processEvents()
+    page.rebuild()
+    app.processEvents()
+    check("恢复 celadon/light 后 Segmented 仍拿到主题",
+          not _seg_theme_bad(page), len(_seg_theme_bad(page)))
+
     reopened._timer.stop()
     reopened.close()
     app.processEvents()

@@ -70,7 +70,6 @@ ov._line_t = 1.0
 ov.anchor_pos = 2.65
 ov.anchor_ts = time.monotonic()
 ov.glow = ov.show_trans = ov.show_time = ov.show_cover = True
-ov.edge_fade = False                      # 预览不加边缘虚化，方便看清边界
 
 PAINTERS = {"native": "_paint_native", "glass": "_paint_glass", "ios": "_paint_ios",
             "vinyl": "_paint_vinyl", "spotify": "_paint_spotify"}
@@ -84,8 +83,6 @@ def paint_into(p):
     if ov.status != "PLAYING" and not ov.pause_fade:
         p.setOpacity(0.88)
     getattr(ov, PAINTERS[ov.style_mode])(p)
-    if ov.edge_fade:
-        ov._paint_edge_fade(p)
     if ov._ctrl_t > 0.01:
         ov._paint_controls(p)
 

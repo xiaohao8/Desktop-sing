@@ -52,11 +52,21 @@ login. It is a lyric surface for whatever the system is already playing.
   **quality** (a word-level timeline is preferred, then a translation), and the search stops early
   once a full "word-level + translation" result is found. Results are cached locally, so replays are
   instant.
+- **Local lyrics folder (optional)** — after you pick a folder in Settings, its `.lrc` / `.yrc` /
+  `.krc` files are used first: works offline and edits apply immediately. Only the folder you chose
+  is read; nothing is uploaded and nothing outside it is scanned.
 - **Word-level (karaoke) lyrics** — rendered word by word when the source supplies a word-level
   timeline, otherwise advanced evenly within the line.
 - **Lyrics cleanup** — drops blank lines and symbol-only lines, strips **copyright notices and
   production credits** (lines shaped like "role + colon", so normal lyrics are not damaged), keeps
-  only the first of duplicate lines sharing a timestamp, and re-sorts everything by time.
+  only the first of duplicate lines sharing a timestamp, and splits same-timestamp
+  **original + translation** pairs into separate lyric and translation rows instead of letting
+  one overwrite the other. Everything is re-sorted by time.
+- **Search lyrics manually** — edit the title/artist, compare candidates by source, line count,
+  word timing, translation and score, filter by source or word-timed only, and preview them with
+  timestamps; the chosen version is remembered per track. If the track changes while the search
+  window is open, old candidates are cleared and the fields switch to the current track, so the
+  previous song's lyrics cannot be pinned to the new one.
 - **Traditional → Simplified conversion (optional)** — ships with 900+ common character mappings.
   Drop a full mapping table at `%APPDATA%\Desktop-sing\t2s.tsv` (one "traditional<TAB>simplified"
   pair per line) to override the built-in table. Unmapped characters are left untouched.
@@ -88,6 +98,16 @@ login. It is a lyric surface for whatever the system is already playing.
 - **Desktop integration** — borderless always-on-top overlay, drag to move (position is remembered),
   click-through, **position lock** (prevents accidental drags), tray icon control, and
   **auto fade-out on pause**.
+- **Auto-hide in fullscreen apps (optional, off by default)** — detects whether the foreground
+  window really covers an entire monitor (an ordinary maximised window only covers the work area
+  and does not count), so games and full-screen videos get a clean picture and the lyrics come
+  straight back when you leave fullscreen. If you deliberately show the lyrics while fullscreen,
+  that is respected for the rest of that fullscreen session. Available from both the tray and
+  settings; on multi-monitor setups it only reacts to fullscreen apps on the lyrics' own monitor.
+- **Hide lyrics from screenshots & recording (optional, off by default)** — when enabled the lyrics
+  window is excluded from screen capture, so screenshots and recordings show only the desktop while
+  you still see the lyrics yourself. Uses Windows 10 2004+'s `WDA_EXCLUDEFROMCAPTURE`; if the system
+  rejects it, the switch rolls back with a notice instead of pretending to work.
 - **Position presets (7 anchors)** — bottom centre (just above the taskbar, the default), top centre,
   screen centre, and the four corners, switchable from the context menu or the tray menu. What is
   stored is an **anchor relative to the screen's working area**, not absolute coordinates, so it stays
@@ -130,7 +150,7 @@ Everything lives in the settings panel and is saved automatically. All sliders a
 | Appearance | Display mode | Desktop (stay behind windows) / Always on top |
 | Appearance | Artwork / translated lyrics / progress time | Three toggles |
 | Fonts | 6 free-for-commercial-use fonts | One-click download (a few MB up to 26 MB); the button turns into "Use" once installed |
-| Overlay | Ambient glow / auto fade on pause / position lock / click-through | Toggles, plus "Reset position" and "Preview screensaver" buttons |
+| Overlay | Ambient glow / auto fade on pause / position lock / click-through / auto-hide in fullscreen / hide from screenshots | Toggles, plus "Reset position" and "Preview screensaver" buttons |
 | Ambient Saver | Style / start when idle / threshold / only when idle | 3D Particles / Minimal / Soundwave Bars / Orbits, plus a 3–60 minute threshold |
 | System | Run at startup / process supervision / global hotkeys | Three toggles; the Store build opens Windows startup settings for autostart |
 

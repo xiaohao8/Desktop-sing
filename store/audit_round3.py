@@ -236,6 +236,9 @@ else:
 head("P4 隐私政策与真实行为一致性")
 
 code = open(os.path.join(ROOT, "lyrics_overlay.py"), encoding="utf-8").read()
+# APP_NAME / CFG_DIR 等落盘目录常量在 app/env.py（2026-12 拆分后不再在巨石里），
+# 这条检查要扫「真实定义处」，否则 APP_NAME 取不到会误判成不一致。
+code += open(os.path.join(ROOT, "app", "env.py"), encoding="utf-8").read()
 priv_txt = open(priv, encoding="utf-8").read()
 
 # 真实歌词源
@@ -326,10 +329,32 @@ head("P5 商标风险与本地数据控制权")
 #    正是这条检查没覆盖 build_store.py 才漏掉的）。下面把所有「用户可见载体」都过一遍。
 TM_PAT = re.compile(r'(Spotify|iOS|Apple Music|Musixmatch|iTunes)')
 ui_src = open(os.path.join(ROOT, "lyrics_overlay.py"), encoding="utf-8").read()
+
+
+def _read(*rel):
+    """读一个一等源码文件（2026-12 起 UI/缓存/屏保已从巨石拆到模块）。"""
+    with open(os.path.join(ROOT, *rel), encoding="utf-8") as fh:
+        return fh.read()
+
+
+settings_src = _read("ui", "panels", "settings.py")
+saver_src = _read("ui", "saver.py")
+cache_src = _read("app", "cache.py")
+fetch_src = _read("lyrics", "fetch.py")
+# 用户可见文案已经分散到各个面板/i18n：商标红线必须扫全部 UI 源码，
+# 只扫 lyrics_overlay.py 会漏掉后来新增的面板文案。
+_ui_parts = [ui_src, settings_src, saver_src, _read("i18n.py")]
+for _dirpath, _dirnames, _files in os.walk(os.path.join(ROOT, "ui")):
+    for _f in _files:
+        if _f.endswith(".py"):
+            with open(os.path.join(_dirpath, _f), encoding="utf-8") as fh:
+                _ui_parts.append(fh.read())
+ui_all_src = "\n".join(_ui_parts)
 build_src = open(os.path.join(ROOT, "store", "build_store.py"), encoding="utf-8").read()
 
 # 只看用户可见的中文字符串常量（"…" 里含中文的）
-zh_strings = [s for s in re.findall(r'"([^"\n]*)"', ui_src) if re.search(r'[\u4e00-\u9fff]', s)]
+zh_strings = [s for s in re.findall(r'"([^"\n]*)"', ui_all_src)
+              if re.search(r'[\u4e00-\u9fff]', s)]
 tm_hits = [s for s in zh_strings if TM_PAT.search(s)]
 check("P5.1 界面文案不含第三方注册商标（Spotify / iOS / …）", not tm_hits,
       "命中: %s" % tm_hits[:4] if tm_hits else "样式名一律用外观特征命名")
@@ -350,7 +375,7 @@ check("P5.1c 清单 Description 不点名播放器品牌", not desc_brands,
 # P5.1d 应用内不得残留任何更新入口或自动检查定时器。
 check("P5.1d 主程序无应用内更新入口 / 自动检查",
       not re.search(r'act_check|check_update\s*\(|update_url_edit|'
-                    r'update_auto_check|QTimer\.singleShot\(4000', ui_src))
+                    r'update_auto_check|QTimer\.singleShot\(4000', ui_all_src))
 
 # P5.2 不得暗示与音乐平台存在关联
 check("P5.2 「关于」窗口声明与音乐平台无从属关系",
@@ -358,24 +383,24 @@ check("P5.2 「关于」窗口声明与音乐平台无从属关系",
 
 # P5.3 缓存必须有上限（否则无限堆积）
 check("P5.3 歌词缓存设了上限常量",
-      ("CACHE_MAX_FILES" in ui_src) and ("CACHE_MAX_BYTES" in ui_src),
-      "上限=%s" % re.findall(r'CACHE_MAX_(?:FILES|BYTES)\s*=\s*([^\n#]+)', ui_src)[:2])
+      ("CACHE_MAX_FILES" in cache_src) and ("CACHE_MAX_BYTES" in cache_src),
+      "上限=%s" % re.findall(r'CACHE_MAX_(?:FILES|BYTES)\s*=\s*([^\n#]+)', cache_src)[:2])
 
-# P5.4 写入缓存后要淘汰
-check("P5.4 写入缓存后调用 prune_cache()", "prune_cache()" in ui_src)
+# P5.4 写入缓存后要淘汰（写入点在 lyrics/fetch.py，不在巨石文件里）
+check("P5.4 写入缓存后调用 prune_cache()", "prune_cache()" in fetch_src)
 
 # P5.5 设置面板要给出清理入口（不能只写在隐私政策里）
 check("P5.5 设置面板提供「歌词缓存」清理入口",
-      ("_cache_btn_text" in ui_src) and ("_on_clear_cache" in ui_src)
-      and ("清理缓存" in ui_src))
+      ("_cache_btn_text" in settings_src) and ("_on_clear_cache" in settings_src)
+      and ("清理缓存" in settings_src))
 
 # P5.6 force 清理必须真的删文件
-check("P5.6 prune_cache(force=True) 会删除 .json", 
-      re.search(r'if force:.*?os\.remove', ui_src, re.S) is not None)
+check("P5.6 prune_cache(force=True) 会删除 .json",
+      re.search(r'if force:.*?os\.remove', cache_src, re.S) is not None)
 
 # P5.7 歌词缓存清理入口必须保留在设置面板。
 check("P5.7 设置面板保留歌词缓存清理入口",
-      "cache_btn" in ui_src and "_on_clear_cache" in ui_src)
+      "cache_btn" in settings_src and "_on_clear_cache" in settings_src)
 
 # P5.8 站点商品页也不得出现注册商标
 site_txt = open(os.path.join(ROOT, "site", "index.html"), encoding="utf-8").read()
@@ -442,7 +467,7 @@ for label, txt in (("关于窗口", about_txt), ("商品页描述", listing_txt)
               "%s%d" % (k, v[0]) for k, v in sorted(claims.items())))
 
 # P5.12 许可与隐私声明必须随包分发
-# Apache-2.0 第 4 条要求向接收者提供 NOTICE；内置 MiSans 要求保留许可说明。
+# Apache-2.0 第 4 条要求向接收者提供 NOTICE；内置字体要求保留许可说明。
 # 商店用户只拿到 .msix，看不到 GitHub 仓库 → 文件不进包就是实打实的许可违规。
 lp = os.path.join(ROOT, "LICENSE-THIRD-PARTY.txt")
 check("P5.12 存在随包许可文件 LICENSE-THIRD-PARTY.txt", os.path.exists(lp))
@@ -450,7 +475,8 @@ if os.path.exists(lp):
     lt = open(lp, encoding="utf-8").read()
     check("P5.12a 许可文件含 Apache-2.0 归属声明（Lyricify）",
           "Lyricify-Lyrics-Helper" in lt and "Apache License, Version 2.0" in lt)
-    check("P5.12b 许可文件含内置字体 MiSans 的说明", "MiSans" in lt)
+    check("P5.12b 许可文件含 Noto/钉钉字体说明",
+          "Noto Sans SC" in lt and "DingTalk" in lt)
     check("P5.12c 许可文件含 FluentFlyout 的「未使用源码」声明",
           "FluentFlyout" in lt and "没有使用" in lt)
 check("P5.12d 打包脚本把许可文件列入随包清单",
@@ -513,10 +539,12 @@ check("P5.13 预设坐标跟随窗口所在屏（不写死主屏）",
       re.search(r'def _preset_point.*?scr = self\.screen\(\)', ui_src, re.S) is not None,
       "旧版 g = QApplication.primaryScreen().availableGeometry()")
 check("P5.13a 屏保跟随歌词条所在屏（不写死主屏）",
-      re.search(r'def start\(self\):.*?self\.ov\.screen\(\)', ui_src, re.S) is not None,
-      "旧版用 primaryScreen().geometry().center() 选屏")
+      re.search(r'def pick_screen\(ov\):.*?ov\.screen\(\)', saver_src, re.S) is not None
+      and "pick_screen(self.ov)" in saver_src,
+      "旧版用 primaryScreen().geometry().center() 选屏；选屏逻辑已抽成 pick_screen()")
 check("P5.13b 取不到窗口屏时有鼠标屏 / 主屏兜底",
-      ui_src.count("QApplication.screenAt(QCursor.pos())") >= 2,
+      saver_src.count("QApplication.screenAt(QCursor.pos())")
+      + ui_src.count("QApplication.screenAt(QCursor.pos())") >= 2,
       "两处（预设坐标 + 屏保）都要有兜底，否则 hide() 状态下会拿到 None")
 # 位置往返一致性：套预设后反查必须回到同一个 key，否则「自由位置」判定会失准
 check("P5.13c 位置反查仍以同一基准计算（预设与反查共用 _preset_point）",
@@ -891,6 +919,21 @@ for _tag, _label in (("github-setup", "GitHub 安装版"),
 check("P5.18f3 官网安装版 / 便携版链接均指向当前版本",
       not _version_bad, "；".join(_version_bad) if _version_bad
       else "两个 GitHub 下载卡均为 v%s" % _rel_ver)
+
+# 隐私声明会随安装包落地成「隐私声明.txt」，标题若还写着旧版本号，
+# 用户第一眼就会怀疑这份声明不适配当前版本 —— 属于商店审核会看的细节。
+_priv_bad = []
+for _pf, _plabel in (("PRIVACY.md", "中文"), ("PRIVACY.en.md", "英文")):
+    try:
+        _first = open(os.path.join(ROOT, _pf), encoding="utf-8").readline()
+    except Exception as _e:
+        _priv_bad.append("%s 读取失败: %r" % (_plabel, _e))
+        continue
+    if _rel_ver and _rel_ver not in _first:
+        _priv_bad.append("%s 标题=%r" % (_plabel, _first.strip()[:60]))
+check("P5.18g 随包隐私声明标题版本与 APP_VERSION 一致",
+      not _priv_bad, "；".join(_priv_bad) if _priv_bad
+      else "中英文标题均含 v%s" % _rel_ver)
 
 # 商店必须是下载区第一入口，并链到 Product ID 的真实详情页。
 _ident_release = {}

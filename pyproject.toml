@@ -1,0 +1,22 @@
+[project]
+name = "desktop-lyrics"
+version = "2.1.0"
+description = "桌面歌词：本地歌词展示、逐字同步与播放器联动（Windows 桌面应用）"
+readme = "README.md"
+requires-python = ">=3.9,<3.13"
+license = { text = "Proprietary" }
+# 依赖以 requirements.txt 为准（含按 Python 版本分支的 winrt / winsdk 条件依赖），
+# 这里只留一个空依赖表，避免两处各写一份、装出来的环境却不一致。
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/xiaohao8/Desktop-sing"
+
+# 说明：本仓库不分发 wheel（产物是 PyInstaller 打出来的 exe），因此不声明
+# [build-system]，`pip install -e .` 不适用。pyproject 在这里承担三件事：
+#   1) 给工具链一个「项目叫什么、什么版本、跑在哪个 Python」的唯一声明；
+#   2) 让 pytest / ruff / pre-commit / IDE 不必靠猜来定位项目根；
+#   3) CI 与本地共用同一份元数据，版本号漂移由 tests/test_version_consistency.py 兜住。
+#
+# 静态检查配置仍留在 ruff.toml，pytest 配置留在 pytest.ini —— ruff 会优先读
+# ruff.toml，两处各写一半反而容易出现「本地绿、CI 红」。要迁移请整块搬，别分家。

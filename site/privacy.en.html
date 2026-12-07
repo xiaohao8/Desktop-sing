@@ -107,6 +107,13 @@
             matching lyrics from lyric endpoints. It is
             <strong>never uploaded to our servers</strong> (we do not operate any servers);</li>
           <li>Reading happens only while the program is running, and stops when you exit.</li>
+          <li>Only after you explicitly choose a "Local lyrics folder" in Settings does the
+            program read .lrc / .yrc / .krc lyric text inside that folder. The path is stored in
+            local configuration; the lyric text is never uploaded and files outside that folder
+            are not scanned.</li>
+          <li>"Hide lyrics from screenshots &amp; recording" only calls the Windows window-capture
+            exclusion API so the lyrics window is left out of screenshots and recordings. No screen
+            content is read, stored, or uploaded. It is off by default.</li>
         </ul>
       </section>
 

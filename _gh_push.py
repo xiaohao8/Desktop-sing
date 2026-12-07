@@ -43,16 +43,51 @@ class CREDENTIALW(ctypes.Structure):
 
 
 def read_token() -> str:
+    """凭据管理器里的 GitHub 令牌。
+
+    顺序：`git:https://github.com` → `git:https://<token>@github.com`（git 凭据助手
+    有时把令牌写进 TargetName）→ `gh auth token`（gh CLI 的 keyring 凭据）。
+    这几条任一命中即可，避免再出现「凭据改名就推不上去」。
+    """
     advapi = ctypes.WinDLL("Advapi32.dll")
-    pcred = ctypes.POINTER(CREDENTIALW)()
-    if not advapi.CredReadW(CRED_NAME, 1, 0, ctypes.byref(pcred)):
-        raise ctypes.WinError()
-    try:
-        c = pcred.contents
-        return ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)\
-            .decode("utf-16-le").rstrip("\x00")
-    finally:
-        advapi.CredFree(pcred)
+
+    def _cred(name):
+        pcred = ctypes.POINTER(CREDENTIALW)()
+        if not advapi.CredReadW(name, 1, 0, ctypes.byref(pcred)):
+            return None
+        try:
+            c = pcred.contents
+            return ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)\
+                .decode("utf-16-le").rstrip("\x00")
+        finally:
+            advapi.CredFree(pcred)
+
+    token = _cred(CRED_NAME)
+    if token:
+        return token.strip()
+
+    # 枚举 git:https://* 下的凭据，挑含 github.com 的那条
+    count = wintypes.DWORD()
+    pcreds = ctypes.POINTER(ctypes.POINTER(CREDENTIALW))()
+    CRED_ENUMERATE_ALL = 0x1
+    if advapi.CredEnumerateW(None, CRED_ENUMERATE_ALL, ctypes.byref(count),
+                             ctypes.byref(pcreds)):
+        try:
+            for i in range(count.value):
+                c = pcreds[i].contents
+                target = c.TargetName or ""
+                if target.startswith("git:https://") and "github.com" in target:
+                    blob = ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)\
+                        .decode("utf-16-le").rstrip("\x00").strip()
+                    if blob:
+                        return blob
+        finally:
+            advapi.CredFree(pcreds)
+
+    p = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+    if p.returncode == 0 and p.stdout.strip():
+        return p.stdout.strip()
+    raise ctypes.WinError()
 
 
 TOKEN = None

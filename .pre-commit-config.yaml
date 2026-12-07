@@ -1,0 +1,38 @@
+# 提交前只跑「会立刻失败、且能秒级给出答案」的检查。
+# 完整 smoke（36 组，1–2 分钟）留在 CI 与发版前手工跑，不在这里拖慢每次 commit。
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # 与 CI 的 `python -m ruff check .` 用同一套规则（ruff.toml）
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+        files: \.py$
+
+  - repo: local
+    hooks:
+      # 语法 / 缩进类硬错误：比 ruff 快，也比等 CI 便宜
+      - id: py-compile
+        name: python -m compileall (快照语法检查)
+        entry: python -m compileall -q
+        language: system
+        files: \.py$
+        pass_filenames: false
+        args: ["."]
+
+      # 颜色三轨守卫：任何新增 hex / QColor 字面量、或超预算文件立刻拦住。
+      # 基线只减不增（tools/ui_guard_baseline.json），这条钩子就是它的执行面。
+      - id: ui-structure-audit
+        name: UI 结构审计（hex / QColor / 超长文件）
+        entry: python tools/audit_ui_structure.py
+        language: system
+        files: ^(lyrics_view\.py|lyrics_overlay\.py|ui/.*\.py|tools/ui_guard_baseline\.json)$
+        pass_filenames: false
+
+      # 版本号三处对齐（APP_VERSION / update.json / pyproject），漂移就拦下
+      - id: version-consistency
+        name: 版本号一致性
+        entry: python -m pytest tests/test_version_consistency.py -q
+        language: system
+        files: ^(lyrics_overlay\.py|update\.json|pyproject\.toml)$
+        pass_filenames: false

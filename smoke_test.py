@@ -20,6 +20,10 @@ import zlib
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP_DIR)
+# 冒烟测试的日志单独一份：和生产实例共用会把用户日志灌成几万行自检噪声
+os.environ.setdefault("DS_LOG_FILE",
+                      os.path.join(tempfile.gettempdir(),
+                                   "desktop-lyrics-smoke.log"))
 import _cfg_sandbox
 # 干净配置起步：不开全局热键、不拉起保活守护进程、不进空闲屏保。
 # 备份按脚本名区分 + atexit/信号兜底还原，见 _cfg_sandbox 模块说明。
@@ -34,7 +38,11 @@ def check(name, fn):
         print("  FAIL-", name)
         traceback.print_exc()
 import lyrics_overlay as L                                   # noqa: E402
-from PySide6.QtWidgets import QApplication                    # noqa: E402
+import fonts as F                                           # noqa: E402
+import lyrics.fetch as LF                                   # noqa: E402
+import app.cache as APP_CACHE                               # noqa: E402
+import app.config as APP_CONFIG                             # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget, QLabel    # noqa: E402
 from PySide6.QtCore import Qt, QPoint, QPointF, QRectF, QVariantAnimation, QPropertyAnimation  # noqa: E402
 from PySide6.QtGui import QPixmap, QColor                     # noqa: E402
 # ---- 给 _pick_session 用的假 SMTC 会话（无需真实播放器）----
@@ -343,11 +351,12 @@ def fontlib():
     st = L.font_library_state()
     assert set(st) == {e["id"] for e in L.FONT_LIBRARY}, st
     assert all(isinstance(v, bool) for v in st.values())
-    assert L._pick_family(["MiSans Medium", "MiSans Regular"]) == "MiSans Medium"
+    assert L._pick_family(["Noto Sans SC"]) == "Noto Sans SC"
     assert L._pick_family([]) == ""
-    assert L._font_family_match("MiSans Semibold", "misans")
+    assert not L._font_family_match("MiSans Semibold", "misans")
     assert L._font_family_match("LXGW WenKai", "wenkai")
     assert not L._font_family_match("Microsoft YaHei UI", "misans")
+    assert "misans" not in {e["id"] for e in L.FONT_LIBRARY}
     # 每个条目都要有可用的下载地址与文件名（离线也不报错，只是不下载）
     # files 现在是 [(文件名, [url, 镜像1, 镜像2...])]，兼容单 str 旧式
     for e in L.FONT_LIBRARY:
@@ -484,6 +493,1288 @@ def widgets():
     sg.resize(240, 32)
     assert sg.grab().toImage().pixelColor(220, 16).alpha() == 255, "分段选择器没画出内容"
 check("switch / segmented", widgets)
+print("[16b] 鼠标点击不留主色焦点环（开关残影回归）")
+def focus_ring_ghost():
+    """鼠标点过的开关不应残留一圈主色描边——那看着像「上次开启的残影」。
+
+    只有键盘（Tab / Backtab）进入的焦点才画环，与 ui_glass.GlassButton 同口径。
+    """
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QFocusEvent
+
+    def accentish(rgb, tol=70):
+        d = sum((a - b) ** 2 for a, b in
+                zip(rgb, (194, 66, 31)))   # 默认主色 #C2421F
+        return d ** 0.5 <= tol
+
+    def focus_event(w, gained):
+        ev = QFocusEvent(QEvent.Type.FocusIn if gained else QEvent.Type.FocusOut,
+                         Qt.TabFocusReason)
+        QApplication.sendEvent(w, ev)
+
+    sw = L.Switch(False)
+    sw.set_accent(QColor("#C2421F"))
+    sw.show()
+    QApplication.processEvents()
+    sw.mouseReleaseEvent(type("E", (), {
+        "button": lambda s: Qt.LeftButton,
+        "position": lambda s: QPointF(10, 10),
+    })())
+    for _ in range(20):
+        QApplication.processEvents()
+    px = sw.grab().toImage().pixelColor(0, sw.height() // 2)
+    assert not accentish((px.red(), px.green(), px.blue())), \
+        "鼠标点击后开关仍残留主色描边（%s）" % (px.getRgb(),)
+    assert sw._key_focus is False, "鼠标点击不应被记成键盘焦点"
+
+    # 画不画焦点环取决于两个条件：hasFocus()（控件真有焦点）和 _key_focus
+    # （焦点是键盘进来的）。冒烟套件里别的窗口持有焦点，hasFocus() 未必为真，
+    # 所以用一个小子类把 hasFocus() 钉成真，直接验「画不画」这个判定。
+    class _FocusedSwitch(L.Switch):
+        def hasFocus(self):
+            return True
+
+    fsw = _FocusedSwitch(False)
+    fsw.set_accent(QColor("#C2421F"))
+    fsw.show()
+    QApplication.processEvents()
+    px = fsw.grab().toImage().pixelColor(0, fsw.height() // 2)
+    assert not accentish((px.red(), px.green(), px.blue())), \
+        "非键盘焦点时不该画焦点环（%s）" % (px.getRgb(),)
+
+    focus_event(fsw, False)
+    focus_event(fsw, True)
+    QApplication.processEvents()
+    assert fsw._key_focus is True, "Tab 进入没有记成键盘焦点"
+    px = fsw.grab().toImage().pixelColor(0, fsw.height() // 2)
+    assert accentish((px.red(), px.green(), px.blue())), \
+        "键盘焦点环丢了（%s）" % (px.getRgb(),)
+    fsw.close()
+    sw.close()
+check("focus ring ghost", focus_ring_ghost)
+print("[16c] 网易云不注册 SMTC 时的窗口标题兜底源")
+def title_fallback_source():
+    """网易云商店版被服务端灰度关掉 SMTC（实测播放中 GetSessions() 恒为 0），
+    此时必须还能认曲并给出进度。见 media/title_source.py。"""
+    import asyncio
+    import time as _t
+    from media import title_source as TS
+
+    # ---- 标题解析：网易云实测形态「曲名 - 歌手」 ----
+    assert TS.parse_media_title("出现又离开 (Live) - 梁博") == \
+        ("出现又离开 (Live)", "梁博")
+    assert TS.parse_media_title("再见太难 - 利得希") == ("再见太难", "利得希")
+    assert TS.parse_media_title("网易云音乐") is None, "应用名不该被当成曲目"
+    assert TS.parse_media_title("桌面歌词") is None
+    assert TS.parse_media_title("SomeSong-Taylor") is None, "两侧无空白的连字符不该切"
+    assert TS.parse_media_title("网易云音乐 - 更新") is None
+
+    # ---- 进度模型 ----
+    class FakeAudio:
+        def __init__(self):
+            self.active = True
+
+        def is_active(self, aumid):
+            return self.active
+
+    audio = FakeAudio()
+    src = TS.TitleProgressSource(audio)
+    track = [("cloudmusic", "甲歌", "甲歌手")]
+    src._scan = lambda: track[0]
+    old_iv = TS.SCAN_INTERVAL
+    TS.SCAN_INTERVAL = 0.0            # 每拍都重扫，测试不必等 1 秒
+    try:
+        r = src.poll()
+        assert r and r["title"] == "甲歌" and r["status"] == "PLAYING", r
+        assert r["duration"] == 0.0, "兜底源拿不到时长，必须报 0（未知）"
+        assert src.engaged is True
+        _t.sleep(0.3)
+        p2 = src.poll()["pos"]
+        assert p2 >= 0.2, "播放中进度必须推进（得到 %.2f）" % p2
+
+        # 暂停：进度冻结（标题不会变，只能靠 WASAPI 活跃态判断）
+        audio.active = False
+        a = src.poll()["pos"]
+        assert src.poll()["status"] == "PAUSED"
+        _t.sleep(0.3)
+        b = src.poll()["pos"]
+        assert abs(b - a) < 0.05, "暂停期间进度还在走：%.2f → %.2f" % (a, b)
+
+        # 恢复：从冻结值继续，不回到 0、也不跳
+        audio.active = True
+        src.poll()                    # 这一拍只是把状态切回播放，位置仍等于冻结值
+        _t.sleep(0.25)
+        c = src.poll()["pos"]
+        assert c > b, "恢复后没有继续推进：%.2f → %.2f" % (b, c)
+        assert c - b < 1.0, "恢复时位置跳变过大：%.2f → %.2f" % (b, c)
+
+        # 切歌：归零并换曲
+        track[0] = ("cloudmusic", "乙歌", "乙歌手")
+        d = src.poll()
+        assert d["title"] == "乙歌" and d["pos"] < 0.2, d
+
+        # 曲目消失（窗口关了/标题不再合格）：不再供数
+        src._scan = lambda: None
+        src._last_seen = _t.monotonic() - (TS.GONE_AFTER + 1)
+        assert src.poll() is None
+
+        # reset：SMTC 恢复供数时兜底状态全部作废
+        src2 = TS.TitleProgressSource(FakeAudio())
+        src2._scan = lambda: ("cloudmusic", "丙歌", "丙歌手")
+        assert src2.poll() is not None and src2.engaged
+        src2.reset()
+        assert src2.engaged is False
+    finally:
+        TS.SCAN_INTERVAL = old_iv
+
+    # ---- 接线：兜底源供上数时不得再发 CLOSED ----
+    w = L.MediaWatcher()
+    seen = []
+    w.mediaChanged.connect(lambda i: seen.append(("media", i)))
+    w.ticked.connect(lambda p, du, st: seen.append(("tick", p, du, st)))
+
+    class _Stub:
+        engaged = True
+
+        def poll(self):
+            return {"title": "测试曲", "artist": "测试者", "proc": "cloudmusic",
+                    "pos": 12.5, "duration": 0.0, "status": "PLAYING"}
+
+        def reset(self):
+            pass
+
+    class _Empty:
+        engaged = False
+
+        def poll(self):
+            return None
+
+        def reset(self):
+            pass
+
+    w._fallback = _Stub()
+    w._netease_log = _Empty()      # 真日志在开发机上是有内容的，测试里必须隔离
+    assert asyncio.run(w._external_poll()) is True, "降级源有数据时应返回 True"
+    assert w._session_id == "title:cloudmusic", w._session_id
+    assert ("tick", 12.5, 0.0, "PLAYING") in seen, seen
+    medias = [x for x in seen if x[0] == "media"]
+    assert medias[-1][1] is not None and medias[-1][1]["title"] == "测试曲", seen
+    # source 里带进程名：下游 prefer_netease 一类的判断依赖它
+    assert "cloudmusic" in (medias[-1][1].get("source") or "")
+
+    # 网易云日志源优先于窗口标题源（精度更高）
+    w3 = L.MediaWatcher()
+    seen3 = []
+    w3.mediaChanged.connect(lambda i: seen3.append(("media", i)))
+    w3.ticked.connect(lambda p, du, st: seen3.append(("tick", p, du, st)))
+    w3._netease_log = _Stub()
+    w3._fallback = _Empty()
+    assert asyncio.run(w3._external_poll()) is True
+    assert w3._session_id == "neteaselog:cloudmusic", w3._session_id
+    assert ("tick", 12.5, 0.0, "PLAYING") in seen3, seen3
+
+    w2 = L.MediaWatcher()
+    w2._netease_log = _Empty()
+    w2._fallback = _Empty()
+    assert asyncio.run(w2._external_poll()) is False, "没有降级数据时必须交回 CLOSED 路径"
+
+    # 降级源拿不到 SMTC 缩略图，但网易云日志带 album.picUrl：要抓成字节补上，
+    # 否则封面只能等歌词源按歌名匹配，同名不同版会张冠李戴。
+    class _Cover:
+        engaged = True
+
+        def poll(self):
+            return {"title": "封面曲-唯一", "artist": "封面者", "proc": "cloudmusic",
+                    "pos": 3.0, "duration": 100.0, "status": "PLAYING",
+                    "cover_url": "http://p4.music.126.net/x.jpg",
+                    "song_id": 255667}
+
+        def reset(self):
+            pass
+
+    w4 = L.MediaWatcher()
+    seen4 = []
+    w4.mediaChanged.connect(lambda i: seen4.append(i))
+    w4._netease_log = _Cover()
+    w4._fallback = _Empty()
+
+    async def _fake_cover(url):
+        return b"\x89PNG\r\n\x1a\nFAKE"
+
+    w4._fetch_cover_url = _fake_cover
+    assert asyncio.run(w4._external_poll()) is True
+    medias4 = [m for m in seen4 if isinstance(m, dict)]
+    assert medias4, seen4
+    assert medias4[0].get("cover") is None, "先发不带封面的一拍，歌词不要等下载"
+    assert medias4[-1].get("cover") == b"\x89PNG\r\n\x1a\nFAKE", \
+        "抓到封面后要再发一拍把字节带上：%r" % (medias4[-1].get("cover"),)
+    assert medias4[-1].get("title") == "封面曲-唯一"
+    assert abs(medias4[-1].get("duration") - 100.0) < 0.01
+    # songId 要透传给取词层：有它就直取，避免按歌名猜版本
+    assert medias4[-1].get("netease_id") == 255667, medias4[-1].get("netease_id")
+check("title fallback source", title_fallback_source)
+print("[16d] 网易云 elog 播放事件解析（无 SMTC / 无插件）")
+def netease_log_source():
+    """商店版被灰度关掉 SMTC、又注入不进 WindowsApps 时，这是唯一精确来源。
+
+    思路移植自 xiaotang-daozai 的 netease_playback.rs，事件名按本机实测加固。
+    """
+    import json as _json
+    import os as _os
+    import time as _t
+    from media import netease_log as NL
+
+    # 换表必须是双射，否则解出来就是乱码（数据实测可解，这里锁住这个性质）
+    outs = {NL.decode(b) for b in range(256)}
+    assert len(outs) == 256, "decode 不是双射（%d 个不同输出）" % len(outs)
+    assert NL.decode_bytes(b"abc") == bytes(NL.decode(b) for b in b"abc")
+
+    # 两种曲目 JSON 形态都要认：playingList 包一层 track，checkPlayPrivilege 是扁平的
+    wrapped = {"id": "255667", "track": {
+        "id": "255667", "name": "胆小鬼", "duration": 258160,
+        "artists": [{"name": "梁咏琪"}],
+        "album": {"name": "胆小鬼", "picUrl": "http://p3.music.126.net/a.jpg"}}}
+    t = NL.parse_track(wrapped)
+    assert t and t[0] == "胆小鬼" and t[1] == "梁咏琪", t
+    assert abs(t[3] - 258.16) < 0.01, "duration 是毫秒，要换算成秒：%r" % (t[3],)
+    assert t[5] == 255667
+    flat = {"id": "167655", "name": "幻听", "duration": 273266,
+            "artists": [{"name": "许嵩"}], "album": {"name": "梦游计"}}
+    t2 = NL.parse_track(flat)
+    assert t2 and t2[0] == "幻听" and t2[1] == "许嵩", t2
+
+    src = NL.NeteaseLogSource(path=_os.devnull)     # 不读真日志
+    now = 1000.0
+
+    def feed(event, args, pid=51728, at=1):
+        line = ('[%d:50520:1130/220229:%d:INFO:app.cpp(1225)] '
+                '[2026-11-30 22:02:29] \u3010playing\u3011,"%s",%s'
+                % (pid, at, event, args))
+        src._on_line(line, now)
+
+    feed("playOneTrackInPlayingList", _json.dumps(wrapped, ensure_ascii=False))
+    assert src.title == "胆小鬼" and src.song_id == 255667, (src.title, src.song_id)
+    assert src.duration > 0 and src.cover.startswith("http")
+    assert src.ready is False, "播放列表事件还不能断言「正在放」"
+    # 但必须已经能供数：起播事件要晚约 1 秒才到，等它才算就绪会让切歌那秒掉线，
+    # 上游退回窗口标题源再切回来 —— 界面闪一下、歌词白抓一次。
+    assert src.engaged is True, "播放列表事件后应立即可供数"
+
+    # 只有前置校验（不是播放列表里那首）时不能当成正在放
+    priv = NL.NeteaseLogSource(path=_os.devnull)
+    priv._on_line('[51728:50520:1130/220229:1:INFO:app.cpp(1225)] '
+                  '\u3010playing\u3011,"checkPlayPrivilege",%s'
+                  % _json.dumps(flat, ensure_ascii=False), now)
+    assert priv.title == "幻听" and priv.engaged is False, \
+        "前置校验不该被当成正在播放"
+
+    feed("native播放资源load完成，开始播放", '{"songId":"255667"}')
+    assert src.ready and src.playing and src.position(now) < 0.01
+
+    now += 10.0
+    assert abs(src.position(now) - 10.0) < 0.01, src.position(now)
+
+    feed("setPlayingPosition", "120.5")
+    assert abs(src.position(now) - 120.5) < 0.01, src.position(now)
+
+    now += 5.0
+    feed("native播放state", '2,"255667_PK9MZR"')
+    assert src.playing is False
+    held = src.position(now)
+    assert abs(held - 125.5) < 0.05, held
+    now += 30.0
+    assert abs(src.position(now) - held) < 0.01, "暂停期间进度不该往前走"
+
+    feed("native播放state", '1,"255667_PK9MZR"')
+    now += 2.0
+    assert abs(src.position(now) - (held + 2.0)) < 0.05, src.position(now)
+
+    feed("setPlayingPosition", "99999")
+    assert src.position(now) <= src.duration + 0.01, "位置必须夹取到时长内"
+
+    feed("onPlayEnd handle reason",
+         '{"reason":"end","code":0,"playedTime":258160}')
+    assert src.playing is False
+    assert abs(src.position(now) - 258.16) < 0.02, src.position(now)
+
+    # 多开时别的 pid 的事件不能混进当前状态
+    other = NL.NeteaseLogSource(path=_os.devnull)
+    other._pid = "51728"
+    other._on_line('[28252:43768:1130/220230:1:INFO:x.cpp(1)] '
+                   '\u3010playing\u3011,"playOneTrackInPlayingList",{}', now)
+    assert other.title == "" and other.song_id is None, (other.title, other.song_id)
+
+    # 封面 URL 收敛成缩略图：网易云 picUrl 是原图（实测一张 5.0MB），
+    # 界面只用几百像素，下原图纯浪费内存与解码时间。
+    assert NL.tidy_cover("http://p4.music.126.net/a/b.jpg") == \
+        "https://p4.music.126.net/a/b.jpg?param=500y500"
+    assert NL.tidy_cover("https://cdn.example.com/x.jpg") == \
+        "https://cdn.example.com/x.jpg", "非网易 CDN 不能乱拼参数（可能 404）"
+    assert NL.tidy_cover("") == ""
+    assert NL.tidy_cover("ftp://p4.music.126.net/a.jpg") == ""
+
+    # 日志不存在时 poll 要安静地返回 None（上游据此继续降级）
+    assert NL.NeteaseLogSource(path=_os.path.join(_os.devnull, "nope")).poll() is None
+
+    # ---- 回放历史必须用日志自带时间戳，否则暂停位置会被算成 0 ----
+    # 首次挂上时会把过去的「起播 / 暂停」一次性喂进来；若一律按「现在」处理，
+    # 起播（位置 0）和几分钟后的暂停会落在同一时刻 → 位置 0，歌词卡第一句。
+    hist = NL.NeteaseLogSource(path=_os.devnull)
+
+    def hist_line(ev, args, clock):
+        return ('[51728:50520:1130/220229:1:INFO:app.cpp(1225)] '
+                '[2026-11-30 %s] \u3010playing\u3011,"%s",%s' % (clock, ev, args))
+
+    def epoch_of(clock):
+        return _t.mktime(_t.strptime("2026-11-30 " + clock, "%Y-%m-%d %H:%M:%S"))
+
+    now_mono = 1000.0
+    now_epoch = epoch_of("22:03:58")
+    hist._on_line(hist_line("native\u64ad\u653e\u8d44\u6e90load\u5b8c\u6210\uff0c"
+                            "\u5f00\u59cb\u64ad\u653e", '{"songId":"255667"}',
+                            "22:00:00"), now_mono, now_epoch)
+    hist._on_line(hist_line("native\u64ad\u653estate", '2,"255667_AB"',
+                            "22:03:58"), now_mono, now_epoch)
+    assert hist.playing is False
+    assert abs(hist.position(now_mono) - 238.0) < 0.6, \
+        "回放 238 秒的历史应还原出 238s 的暂停位置（得到 %.1f）" % hist.position(now_mono)
+check("netease log source", netease_log_source)
+print("[16e] 播放位置时间轴估计（快照 + 时间戳 → 此刻位置）")
+def timeline_model():
+    """移植 fly-island media_control/timeline.rs 的语义。
+
+    旧的 _live_pos 只补一个固定年龄窗口：长曲目/推送稀疏会冻死，戳陈旧但
+    位置是最新时会重复计数，脏 end_time 会把位置夹回去。
+    """
+    from media import timeline as TL
+
+    NOW = 1_700_000_000.0
+
+    # ① 播放中的快照要「从播放器取样那一刻」往后走，而不是从本应用读到的时刻
+    t = TL.TimelineTracker()
+    assert abs(t.observe("S", 10.0, NOW - 30, 200.0, True, NOW) - 40.0) < 0.01
+    assert abs(t.observe("S", 10.0, NOW - 30, 200.0, True, NOW + 1.5) - 41.5) < 0.01
+
+    # ② 倍率与结尾夹取
+    t = TL.TimelineTracker()
+    assert abs(t.observe("S", 10.0, NOW - 10, 200.0, True, NOW, rate=2.0) - 30.0) < 0.01
+    t = TL.TimelineTracker()
+    assert abs(t.observe("S", 190.0, NOW - 60, 200.0, True, NOW) - 200.0) < 0.01
+
+    # ③ 播放器自己 seek：直接贴到新样本
+    t = TL.TimelineTracker()
+    t.observe("S", 10.0, NOW - 30, 200.0, True, NOW)
+    assert abs(t.observe("S", 150.0, NOW + 0.9, 200.0, True, NOW + 1.0) - 150.1) < 0.05
+    assert abs(t.observe("S", 0.0, NOW + 2.0, 200.0, True, NOW + 2.0) - 0.0) < 0.01
+
+    # ④ 播放器不推新样本时的暂停/恢复：不能跳过暂停那段时间
+    t = TL.TimelineTracker()
+    assert abs(t.observe("S", 0.0, NOW, 200.0, True, NOW + 60) - 60.0) < 0.01
+    assert abs(t.observe("S", 0.0, NOW, 200.0, False, NOW + 61) - 61.0) < 0.01
+    assert abs(t.observe("S", 0.0, NOW, 200.0, False, NOW + 3600) - 61.0) < 0.01
+    assert abs(t.observe("S", 0.0, NOW, 200.0, True, NOW + 3600) - 61.0) < 0.01
+    assert abs(t.observe("S", 0.0, NOW, 200.0, True, NOW + 3605) - 66.0) < 0.01
+
+    # ⑤ 播放器上报的暂停位置说了算
+    t = TL.TimelineTracker()
+    t.observe("S", 10.0, NOW, 200.0, True, NOW + 5)
+    assert abs(t.observe("S", 15.2, NOW + 5.2, 200.0, False, NOW + 6) - 15.2) < 0.05
+    assert abs(t.observe("S", 15.2, NOW + 5.2, 200.0, False, NOW + 60) - 15.2) < 0.01
+
+    # ⑥ 不可信的时间戳一律按「就是此刻」算：缺省 / 0 / 未来 / 比曲目还老
+    for updated in (None, 0.0, NOW + 60, NOW - 600):
+        t = TL.TimelineTracker()
+        got = t.observe("S", 10.0, updated, 200.0, True, NOW)
+        assert abs(got - 10.0) < 0.01, "updated=%r 得到 %.2f" % (updated, got)
+
+    # ⑦ 位置变了但时间戳没变：位置就是此刻的，不能倒扣年龄
+    t = TL.TimelineTracker()
+    t.observe("S", 10.0, NOW - 1, 200.0, True, NOW)
+    assert abs(t.observe("S", 12.0, NOW - 1, 200.0, True, NOW + 2) - 12.0) < 0.01
+
+    # ⑧ 本应用自己 seek：先锚住目标，等播放器推新样本
+    t = TL.TimelineTracker()
+    t.observe("S", 0.0, NOW, 200.0, True, NOW + 10)
+    t.seeked("S", 90.0, NOW + 10, 200.0)
+    assert abs(t.observe("S", 0.0, NOW, 200.0, True, NOW + 11) - 91.0) < 0.5
+
+    # 换会话就重新锚定
+    t2 = TL.TimelineTracker()
+    t2.observe("A", 0.0, NOW, 100.0, True, NOW + 10)
+    assert abs(t2.observe("B", 0.0, NOW + 10, 100.0, True, NOW + 11) - 1.0) < 0.01
+
+    # ⑨ 时长脏（报小了）不得把位置夹回去（QQ 音乐实测 30 分钟曲子只报 34.5s）
+    t = TL.TimelineTracker()
+    assert t.observe("S", 127.7, None, 0.0, True, NOW) > 127.0
+
+    # ⑩ 接线：本应用自己 seek 后，下一拍必须从目标值继续，不能先弹回旧位置
+    w = L.MediaWatcher()
+    w._timeline.observe("S", 0.0, None, 200.0, True, 1000.0)
+    w.note_seek(-5.0)                       # 负数夹到 0
+    assert w._pending_seek == 0.0
+    w._apply_pending_seek("S", 1000.0, 200.0)
+    assert w._pending_seek is None, "待处理 seek 必须被消费掉，否则会反复重锚"
+    w.note_seek(90.0)
+    w._apply_pending_seek("S", 1000.0, 200.0)
+    got = w._timeline.observe("S", 0.0, None, 200.0, True, 1001.0)
+    assert abs(got - 91.0) < 0.5, "seek 后应从目标值继续（得到 %.1f）" % got
+
+    # ⑪ 占位采样防护：状态切换时有些播放器会把 position 短暂报成 0
+    t = TL.TimelineTracker()
+    t.observe("S", 100.0, None, 200.0, True, NOW)
+    got = t.observe("S", 0.0, None, 200.0, True, NOW + 1)
+    assert got > 99.0, "突然归零应当作占位采样丢掉，不能把歌词甩回第一句（%.1f）" % got
+    got2 = t.observe("S", 0.0, None, 200.0, True, NOW + 2)
+    assert abs(got2) < 0.5, "连续两拍归零应接受为真的从头开始（%.1f）" % got2
+    # 本来就在开头附近（<5s）时归零是正常的，不该被挡
+    t2 = TL.TimelineTracker()
+    t2.observe("S", 2.0, None, 200.0, True, NOW)
+    assert abs(t2.observe("S", 0.0, None, 200.0, True, NOW + 1)) < 0.5
+check("timeline model", timeline_model)
+print("[16f] QQ 音乐自动校准判定（沿用手动校准的门槛，一条不放宽）")
+def qq_autocal_gate():
+    """QQ 音乐 SMTC 会双向撒谎，只能用播放器自己界面上的时间自愈。
+
+    误校比不校更糟（歌词整体跳走一截），所以这里逐条验证门槛。
+    """
+    D = L.LyricOverlay.qq_autocal_decision
+    song = {"title": "幻听", "artist": "许嵩"}
+    NOW = 5000.0
+
+    apply, _target, reason = D({"ok": False, "reason": "ambiguous"},
+                               song, 273.0, 10.0, NOW)
+    assert apply is False and reason == "ambiguous"
+
+    # 采样期间切了歌：绝不能套到新歌上
+    apply, _t, reason = D({"ok": True, "pos": 100.0, "duration": 273.0,
+                           "at": NOW, "expected": ("别的歌", "别人")},
+                          song, 273.0, 10.0, NOW)
+    assert apply is False and reason == "song-changed"
+
+    # 总时长对不上：可能读到了另一个窗口/另一首
+    apply, _t, reason = D({"ok": True, "pos": 100.0, "duration": 200.0,
+                           "at": NOW, "expected": ("幻听", "许嵩")},
+                          song, 300.0, 10.0, NOW)
+    assert apply is False and reason == "duration-mismatch"
+
+    # 偏差在阈值内：不动，避免每 30 秒微调一次造成抖动
+    apply, target, reason = D({"ok": True, "pos": 11.0, "duration": 273.0,
+                               "at": NOW, "expected": ("幻听", "许嵩")},
+                              song, 273.0, 10.0, NOW)
+    assert apply is False and reason == "aligned", (apply, target, reason)
+
+    # 真偏了：套用，并补上探针采样到主线程之间的延迟
+    apply, target, reason = D({"ok": True, "pos": 14.0, "duration": 273.0,
+                               "at": NOW - 1.5, "expected": ("幻听", "许嵩")},
+                              song, 273.0, 10.0, NOW)
+    assert apply is True and reason == "drift", (apply, target, reason)
+    assert abs(target - 15.5) < 0.01, target
+check("qq autocal gate", qq_autocal_gate)
+print("[16g] 播放器切换：SMTC 挂着陈旧会话时以「真正在播的」为准")
+def stale_session_override():
+    """QQ 音乐暂停后 SMTC 会话不会消失、时间线还在刷新，_pick_session 要等它
+    陈旧 90 秒才丢。这期间若网易云在播（它不注册 SMTC），界面会一直停在
+    QQ 音乐 —— 实测用户看到「放的是网易云，界面还是 QQ 音乐」，最长错 90 秒。
+    判定必须看「是否真的在出声」，而不是「SMTC 里有没有会话」。
+    """
+    class _St:
+        def __init__(self, name):
+            self.name = name
+
+    class _FakePI:
+        def __init__(self, name):
+            self.playback_status = _St(name)
+
+    class _FakeSession:
+        def __init__(self, name, aumid="QQMusic.exe"):
+            self.source_app_user_model_id = aumid
+            self._n = name
+
+        def get_playback_info(self):
+            return _FakePI(self._n)
+
+    class _FakeAudio:
+        def __init__(self, active):
+            self.active = active
+
+        def is_active(self, aumid):
+            return self.active
+
+    w = L.MediaWatcher.__new__(L.MediaWatcher)
+
+    w._audio = _FakeAudio(False)
+    assert w._session_audible(_FakeSession("PAUSED")) is False, \
+        "暂停且不出声的会话必须被判为「不可信」，好让位给在播的降级源"
+
+    w._audio = _FakeAudio(True)
+    assert w._session_audible(_FakeSession("PAUSED")) is True, \
+        "SMTC 报暂停但进程仍在出声（僵死）→ 其实在放，不能让位"
+
+    w._audio = _FakeAudio(False)
+    assert w._session_audible(_FakeSession("PLAYING")) is True
+check("stale session override", stale_session_override)
+print("[16i] 死会话要让位并「粘住」（防两个播放器横跳）")
+def stale_session_sticky():
+    """判定为「没播也没出声」之后必须一直压住，只在它真的重新出声时放手。
+
+    不粘的话每拍都要重新等保持期，期间 SMTC 抢回显示 —— 实测表现为两个播放器
+    来回横跳，30 秒触发 4 次歌词重取。
+    """
+    from media.watcher import _decide_stale_session as D
+    SID = "QQMusic.exe"
+
+    # 真的在放 → 不覆盖，状态清空
+    assert D(True, True, 5.0, 6.0, SID, SID) == (False, 0.0, "")
+    # 降级源也没在播 → 不覆盖
+    assert D(False, False, 5.0, 6.0, "", SID) == (False, 0.0, "")
+    # 第一次成立：只记起点
+    ov, since, dead = D(False, True, 0.0, 100.0, "", SID)
+    assert ov is False and since == 100.0 and dead == ""
+    # 保持期内：不覆盖
+    ov, since2, _ = D(False, True, 100.0, 101.0, "", SID)
+    assert ov is False and since2 == 100.0
+    # 超过保持期：覆盖并粘住
+    ov, _, dead3 = D(False, True, 100.0, 102.0, "", SID)
+    assert ov is True and dead3 == SID
+    # 粘住后即使起点刚被重置也要立刻覆盖（防横跳的关键）
+    ov, _, dead4 = D(False, True, 102.0, 102.1, SID, SID)
+    assert ov is True and dead4 == SID
+    # 它真的重新出声了 → 解除
+    assert D(True, True, 102.0, 103.0, SID, SID) == (False, 0.0, "")
+check("stale session sticky", stale_session_sticky)
+print("[16j] 选源评分决策表（五个历史 bug 各一条）")
+def source_ranking():
+    """排序键把历史上踩过的每个坑都钉住。断言的是一组会话的**排序结果**，
+    而不是单条元组 —— 真正会出问题的是「谁压过谁」。"""
+    from media.watcher import score_session as S
+
+    def winner(items):
+        return sorted(items, key=lambda kv: kv[1], reverse=True)[0][0]
+
+    # 1. 自称暂停但真在响（QQ 实测）必须压过真正暂停的会话
+    assert winner([("zombie", S("PAUSED", True, 5.0, True, False)),
+                   ("paused", S("PAUSED", False, 5.0, True, False))]) == "zombie"
+    # 2. 幽灵会话（PLAYING + 位置 0 + 无声 + 陈旧）不能压过真在放的
+    assert winner([("ghost", S("PLAYING", False, 5.0, True, False, True)),
+                   ("real", S("PLAYING", False, 5.0, True, False))]) == "real"
+    # 3. 陈旧会话即使 sticky 也排最后
+    assert winner([("stale", S("PLAYING", False, 120.0, True, True)),
+                   ("fresh", S("PAUSED", False, 10.0, True, False))]) == "fresh"
+    # 4. 脏时间戳（age<0）不能因为「负数」被当成最新
+    assert winner([("dirty", S("PLAYING", False, -3.0, True, False)),
+                   ("good", S("PLAYING", False, 3.0, True, False))]) == "good"
+    # 5. 同为暂停时保持上一拍的来源，避免两个播放器之间来回跳
+    assert winner([("old", S("PAUSED", False, 12.0, True, True)),
+                   ("other", S("PAUSED", False, 10.0, True, False))]) == "old"
+    # 6.  musica 类应用优先（浏览器标签页不该抢音乐播放器的位置）
+    assert winner([("browser", S("PLAYING", False, 3.0, False, False)),
+                   ("music", S("PLAYING", False, 4.0, True, False))]) == "music"
+    # 7. 忽略列表：即使正在放，也排到最后（用户在配置里点名不要它）
+    assert winner([("ignored", S("PLAYING", True, 1.0, True, False, False, 0, True)),
+                   ("paused", S("PAUSED", False, 30.0, True, False))]) == "paused"
+    # 8. 优先级：两个都在放时，用户点名的那个赢，哪怕它时间线更旧
+    assert winner([("pref", S("PLAYING", False, 9.0, True, False, False, 2)),
+                   ("other", S("PLAYING", False, 1.0, True, False, False, 0))]) == "pref"
+    # 9. 优先级不能压过「在播」：暂停的首选播放器不该顶掉正在放的其它播放器
+    assert winner([("pref", S("PAUSED", False, 1.0, True, False, False, 2)),
+                   ("playing", S("PLAYING", False, 9.0, True, False, False, 0))]) == "playing"
+    # 10. AUMID 子串匹配与大小写
+    from media.watcher import set_source_prefs as SP, source_rank as SR
+    SP(["QQMusic", "cloudmusic"], ["msedge"])
+    try:
+        assert SR("QQMusic.exe")[1] is False and SR("cloudmusic.exe")[1] is False
+        assert SR("QQMusic.exe")[0] > SR("cloudmusic.exe")[0], "靠前的优先级应更高"
+        assert SR("msedge.exe") == (0, True)
+        assert SR("foobar2000.exe") == (0, False)
+    finally:
+        SP()                       # 复位，别污染其它用例
+check("source ranking", source_ranking)
+print("[16k] 仲裁随机压力测试（600 拍，不横跳）")
+def source_soak():
+    """用固定种子造 10 分钟的会话变化，验证仲裁不会来回跳。
+
+    单点断言挡不住「每个分支都对、组合起来却抖」这类问题 —— 这正是之前
+    30 秒 4 次重取的成因。这里要求：一个在播来源连续在播期间，除头 3 秒
+    的稳定期外不得换源。"""
+    import random
+    from media.watcher import score_session as S, _decide_stale_session as D
+
+    rng = random.Random(20261201)
+    # 场景贴近实测：网易云一直在放；QQ 会话挂着（自称暂停），可听性偶尔变化；
+    # Edge 幽灵会话陈旧。
+    qq_audible = True
+    qq_age = 30.0
+    edge_age = 200.0
+    chosen, since, dead = "netease", 0.0, ""
+    switches = 0
+    for tick in range(600):
+        # 可听性是**持续**的，不是每拍掷骰子：每拍 1% 概率翻转一次
+        if rng.random() < 0.01:
+            qq_audible = not qq_audible
+        qq_age = min(89.0, qq_age + 1.0)          # 会话一直没更新，慢慢变陈旧
+        if rng.random() < 0.02:
+            edge_age = 1.0                        # 幽灵偶尔真的推一下
+        edge_age += 1.0
+        qq_score = S("PAUSED", qq_audible, qq_age, True, False)
+        edge_score = S("PLAYING", False, edge_age, False, False,
+                       stuck_playing=(edge_age >= 2.5))
+        best = sorted([("qq", qq_score), ("edge", edge_score)],
+                      key=lambda kv: kv[1], reverse=True)[0][0]
+        best_audible = qq_audible if best == "qq" else False
+        ov, since, dead = D(best_audible, True, since, float(tick),
+                            dead, best)
+        new = best if (best_audible or not ov) and not (
+            best == "edge") else "netease"
+        if new != chosen:
+            switches += 1
+            chosen = new
+        assert chosen != "edge", "第 %d 拍选中了陈旧/幽灵会话" % tick
+        # 不变量：QQ 真的在出声时，绝不能被让位
+        if qq_audible and best == "qq":
+            assert chosen == "qq", "第 %d 拍 QQ 在响却被让位" % tick
+    # 600 拍（10 分钟）内换源次数：可听性大约翻转 6 次，允许一点余量
+    assert switches <= 12, "换源 %d 次，太频繁" % switches
+check("source soak", source_soak)
+print("[16l] 单曲偏移记忆")
+def song_offset_store():
+    """按「歌名|歌手|整秒时长」存取偏移；越界与过小值按清除处理。"""
+    import os
+    import tempfile
+    import media.song_offset as SO
+
+    d = tempfile.mkdtemp()
+    real = SO.store_path
+    SO.store_path = lambda: os.path.join(d, "song_offsets.json")
+    try:
+        song = {"title": "红豆", "artist": "王菲"}
+        assert SO.key_for(song, 237.4) == "红豆|王菲|237"
+        assert SO.key_for(song, 237.6) == "红豆|王菲|238"
+        assert SO.key_for({}, 0) == ""
+        assert SO.get(song, 237.4) == 0.0
+        assert SO.put(song, 237.4, 0.62) is True
+        assert abs(SO.get(song, 237.4) - 0.62) < 1e-6
+        # 同名不同版本（时长不同）互不影响
+        assert SO.get(song, 260.0) == 0.0
+        # 太小视为没调 → 清掉
+        assert SO.put(song, 237.4, 0.01) is True
+        assert SO.get(song, 237.4) == 0.0
+        # 超过 30 秒不是偏移，是匹配错了 → 不记
+        assert SO.put(song, 237.4, 45.0) is True
+        assert SO.get(song, 237.4) == 0.0
+        # 负偏移同样支持
+        assert SO.put(song, 237.4, -1.25) is True
+        assert abs(SO.get(song, 237.4) + 1.25) < 1e-6
+        assert SO.clear(song, 237.4) is True
+        assert SO.get(song, 237.4) == 0.0
+    finally:
+        SO.store_path = real
+check("song offset store", song_offset_store)
+print("[16m] QQ 进度条点击跳转（几何与判别）")
+def qq_click_seek_math():
+    """点击坐标、进度条判别、回验。真机点击另测，这里只锁算法。"""
+    import media.qq_seek as Q
+
+    # 实测：QQ 主窗底部那条是 ToolBar 50033，939x3
+    assert Q.is_progress_bar(50033, 939, 3) is True
+    assert Q.is_progress_bar(50033, 939, 12) is False   # 太厚，不是进度条
+    assert Q.is_progress_bar(50000, 40, 30) is False    # 播放键
+    assert Q.is_progress_bar(50033, 120, 3) is False    # 太短
+    # 比例 -> 坐标：纵向必须落在细条中线，不能掉到下面的播放键上
+    x, y = Q.click_point((397, 840, 939, 3), 0.5)
+    assert (x, y) == (866, 842)
+    assert Q.click_point((397, 840, 939, 3), -1)[0] == 397      # 越界夹回
+    assert Q.click_point((397, 840, 939, 3), 2)[0] == 1336
+    # 界面时间解析
+    assert Q.parse_time("05:03") == 303
+    assert Q.parse_time("0:07") == 7
+    assert Q.parse_time("1:2:3") is None
+    assert Q.parse_time("") is None
+    # 回验容差
+    assert Q.verdict(151, 150) is True
+    assert Q.verdict(0, 151) is False
+    assert Q.verdict(None, 151) is False
+check("qq click seek math", qq_click_seek_math)
+print("[16n] 截断歌词缓存必须被丢弃（180度 / 孙燕姿 实测）")
+def lyric_cache_truncated():
+    """缓存里存着短版本的词时，不能因为「有缓存」就直接用。
+
+    实测：303 秒的歌，缓存里是 194 秒版本的 52 行（末行 172 秒），
+    播到后半段歌词完全不动 —— 用户看到的就是「误差非常大」。
+    这里同时钉住当年那个 `if` 没写成 `elif` 的坑：丢弃坏缓存之后，
+    旧版分支不能再把它原样返回。
+    """
+    import json
+    import os
+    import tempfile
+    import lyrics.fetch as F
+
+    d = tempfile.mkdtemp()
+    cp = os.path.join(d, "c.json")
+    bad = {"v": 4, "lines": [[26.9, "所谓的圆度规"], [172.0, "再大的苦"]],
+           "words": {}, "trans": [], "roma": []}
+    with open(cp, "w", encoding="utf-8") as f:
+        json.dump(bad, f, ensure_ascii=False)
+
+    good_lines = [[25.4, "所谓的圆度规"], [150.0, "中段"], [274.9, "再大的苦"]]
+    good = (good_lines, {0: [[25.4, 1.0, "所谓的圆度规"]]}, [], None, "kugou",
+            {"kugou": {"lines": good_lines}}, True, False, [])
+    real_cache, real_gather = F._cache_path, F._gather_sources
+    F._cache_path = lambda _k: cp
+    F._gather_sources = lambda *a, **k: good
+    try:
+        r = F.fetch_lyrics("180度", "孙燕姿", duration=303.0)
+        assert max(t for t, _ in r[0]) > 250, "坏缓存没被丢弃，仍在用截断版本"
+        # 纯函数本身
+        assert F.cache_timeline_broken([[172.0, "x"]], 303.0) is True
+        assert F.cache_timeline_broken([[274.6, "x"]], 303.0) is False
+        assert F.cache_timeline_broken([[172.0, "x"]], 0.0) is False
+        # 反方向：末行越过结尾也要判坏（天黑黑 / 孙燕姿 235s，QQ 那份 253.3s）
+        assert F.cache_timeline_broken([[25.0, "a"], [253.3, "b"]], 235.0) is True
+        assert F.cache_timeline_broken([[25.0, "a"], [233.0, "b"]], 235.0) is False
+        assert F.cache_timeline_broken([[25.0, "a"], [240.0, "b"]], 235.0) is False
+    finally:
+        F._cache_path, F._gather_sources = real_cache, real_gather
+check("lyric cache truncated", lyric_cache_truncated)
+print("[16o] 手动指定歌词源（换一个歌词源）")
+def lyric_source_choice():
+    """轮换顺序、持久化，以及 prefer_src 真的会改变选中的候选。"""
+    import json
+    import os
+    import tempfile
+    import media.lyrics_choice as C
+    import lyrics.fetch as F
+
+    d = tempfile.mkdtemp()
+    cp = os.path.join(d, "choice.json")
+    song = {"title": "180度", "artist": "孙燕姿"}
+    real_path = C.store_path
+    C.store_path = lambda: cp
+    try:
+        assert C.get(song, 303.0) == ""              # 默认自动
+        assert C.next_after(song, 303.0) == "qq"
+        assert C.put(song, 303.0, "netease") is True
+        assert C.get(song, 303.0) == "netease"
+        assert C.next_after(song, 303.0) == "kugou"
+        assert C.put(song, 303.0, "lrclib") is True
+        assert C.next_after(song, 303.0) == ""       # 到尾回到自动
+        assert C.put(song, 303.0, "nope") is False   # 非法源拒绝
+        assert C.put(song, 303.0, "") is True        # 恢复自动
+        assert C.get(song, 303.0) == ""
+        assert C.label("") == "自动匹配"
+    finally:
+        C.store_path = real_path
+
+    # prefer_src 让用户选的源压过自动评分
+    a = [[25.0, "a"], [274.0, "b"]]
+    b = [[30.0, "x"], [200.0, "y"]]
+    real_gather, real_cache = F._gather_sources, F._cache_path
+    F._cache_path = lambda _k: os.path.join(d, "none.json")
+    F._gather_sources = lambda *args, **kw: (
+        a, {}, [], None, "netease",
+        {"netease": {"lines": a},
+         "kugou": {"lines": b, "words": {0: [[30.0, 2.0, "x"]]}}},
+        True, False, [])
+    try:
+        r = F.fetch_lyrics("180度", "孙燕姿", duration=303.0, prefer_src="kugou")
+        assert max(t for t, _ in r[0]) == 200.0, "prefer_src 没有生效"
+        r2 = F.fetch_lyrics("180度", "孙燕姿", duration=303.0)
+        assert max(t for t, _ in r2[0]) == 274.0, "自动匹配不该被影响"
+    finally:
+        F._gather_sources, F._cache_path = real_gather, real_cache
+check("lyric source choice", lyric_source_choice)
+print("[16p] 候选表与候选级 pin（错版本的正解）")
+def lyric_candidates():
+    """候选表要带够信息让人挑；pin 要能精确取回低分的那一份。"""
+    import os
+    import tempfile
+    import lyrics.fetch as F
+    import media.lyrics_choice as C
+
+    a = [[25.0, "所谓的圆度规"], [274.0, "再大的苦"]]
+    b = [[30.0, "所谓的圆度规"], [200.0, "再大的苦"]]
+    assert F.cand_fingerprint(a) == (2, 25.0, 274.0)
+    assert F.cand_fingerprint(a) != F.cand_fingerprint(b)
+    assert F.cand_fingerprint([]) == (0, 0.0, 0.0)
+
+    by = {"netease": {"lines": a, "singer": "孙燕姿"},
+          "kugou": {"lines": b, "singer": "孙燕姿",
+                    "words": {0: [[30.0, 2.0, "所谓的圆度规"]]}}}
+    cands = F.build_candidates(by, 0.0, "孙燕姿")
+    assert [c["src"] for c in cands] == ["netease", "kugou"]
+    assert cands[0]["words"] is False and cands[1]["words"] is True
+    assert cands[0]["fp"] == [2, 25.0, 274.0]
+    assert cands[1]["score"] > cands[0]["score"], "带逐字的应分更高"
+
+    d = tempfile.mkdtemp()
+    real_gather, real_cache = F._gather_sources, F._cache_path
+    F._cache_path = lambda _k: os.path.join(d, "none.json")
+    F._gather_sources = lambda *args, **kw: (
+        b, {0: [[30.0, 2.0, "所谓的圆度规"]]}, [], None, "kugou", by, True, False, [])
+    try:
+        # 自动匹配会选带逐字的 kugou（b）
+        r = F.fetch_lyrics("180度", "孙燕姿")
+        assert max(t for t, _ in r[0]) == 200.0
+        assert len(r[7]) == 2, "候选表应带出两个源"
+        # 用户点定 netease 那份（分数低）→ 精确取回 a
+        r2 = F.fetch_lyrics("180度", "孙燕姿",
+                            prefer_cand=("netease", [2, 25.0, 274.0]))
+        assert max(t for t, _ in r2[0]) == 274.0, "prefer_cand 没生效"
+        # 指纹对不上 → 回退自动，不硬塞
+        r3 = F.fetch_lyrics("180度", "孙燕姿",
+                            prefer_cand=("netease", [9, 1.0, 2.0]))
+        assert max(t for t, _ in r3[0]) == 200.0, "失效指纹应回退自动"
+        # 候选级 pin 的存取
+        song = {"title": "180度", "artist": "孙燕姿"}
+        real_path = C.store_path
+        C.store_path = lambda: os.path.join(d, "choice.json")
+        try:
+            assert C.get_cand(song, 303.0) is None
+            assert C.put_cand(song, 303.0, cands[0]) is True
+            got = C.get_cand(song, 303.0)
+            assert got["src"] == "netease" and got["fp"] == [2, 25.0, 274.0]
+            assert C.get(song, 303.0) == "netease", "源级读取应兼容候选级 pin"
+            assert C.put_cand(song, 303.0, None) is True
+            assert C.get_cand(song, 303.0) is None
+        finally:
+            C.store_path = real_path
+    finally:
+        F._gather_sources, F._cache_path = real_gather, real_cache
+check("lyric candidates", lyric_candidates)
+print("[16q] 对不上时长就自动切换（无声，不靠用户点）")
+def lyric_auto_switch():
+    """能对上实际时长的候选，必须压过「带逐字但对不上」的高分短版本。"""
+    import lyrics.fetch as F
+
+    good = {"lines": [[25.0, "a"], [200.0, "b"], [274.6, "c"]],
+            "words": {}, "trans": [], "cover": None, "roma": [],
+            "singer": "孙燕姿", "name": "180度", "cand_duration": 303.0}
+    bad = {"lines": [[27.0, "a"], [172.0, "c"]],
+           "words": {0: [[27.0, 2.0, "a"]]}, "trans": [[27.0, "译"]],
+           "cover": None, "roma": [], "singer": "孙燕姿",
+           "name": "180度", "cand_duration": 194.0}
+    table = {"netease": good, "kugou": bad, "qq": None, "lrclib": None}
+    real = F._fetch_source
+    F._fetch_source = lambda src, *a, **k: table.get(src)
+    try:
+        # 已知时长 303：netease（对得上、无逐字）应赢过 kugou（对不上、有逐字）
+        res = F._gather_sources("180度 孙燕姿", "180度", "孙燕姿", 303.0,
+                                False, vtags=[])
+        assert res[4] == "netease", "对不上时长的版本不该胜出，实得 %s" % res[4]
+        assert res[0] is good["lines"]
+        # 时长未知：不拿对应度当依据，退回按质量分 → kugou（带逐字+翻译）胜出
+        res0 = F._gather_sources("180度 孙燕姿", "180度", "孙燕姿", 0.0,
+                                 False, vtags=[])
+        assert res0[4] == "kugou", "时长未知时应按质量分，实得 %s" % res0[4]
+        # 纯判据
+        assert F.corresponds(good["lines"], 303.0) is True
+        assert F.corresponds(bad["lines"], 303.0) is False
+        assert F.corresponds(bad["lines"], 0.0) is True
+    finally:
+        F._fetch_source = real
+check("lyric auto switch", lyric_auto_switch)
+print("[16r] 时间轴速率学习 + 回跳抑制")
+def timeline_rate_and_jitter():
+    from media.timeline import TimelineTracker, fit_rate, rate_trusted
+
+    # 纯函数：最小二乘斜率
+    pts = [(0.0, 0.0), (5.0, 4.9), (10.0, 9.8), (15.0, 14.7),
+           (20.0, 19.6), (25.0, 24.5)]
+    assert abs(fit_rate(pts) - 0.98) < 1e-6
+    assert fit_rate([(0.0, 0.0), (5.0, 4.9)]) is None          # 样本不足
+    assert fit_rate([(0.0, 0.0), (1.0, 0.98), (2.0, 1.96)]) is None  # 跨度太小
+    # 采用规则：偏差>0.5% 且在合理区间才用学习值
+    assert rate_trusted(1.0, 0.98) == 0.98
+    assert rate_trusted(1.0, 0.999) == 1.0
+    assert rate_trusted(1.0, 3.0) == 1.0        # 越界弃用
+    assert rate_trusted(1.0, None) == 1.0
+
+    # 跟踪器：喂 8 拍 0.98× 的样本，应学到 ~0.98
+    tr = TimelineTracker()
+    for i in range(8):
+        tr.observe("S", 0.98 * i * 5, float(i * 5), 300.0, True, float(i * 5))
+    assert tr._learned is not None and abs(tr._learned - 0.98) < 0.02
+
+    # 回跳抑制：小幅后退(<1.5s)且带新戳 → 当抖动，不回退
+    tr2 = TimelineTracker()
+    tr2.observe("S", 100.0, 1000.0, 300.0, True, 1000.0)
+    p = tr2.observe("S", 99.0, 1001.0, 300.0, True, 1001.0)
+    assert p >= 99.9, "抖动没被挡住: %r" % p
+
+    # 真 seek 往后拖（>1.5s）不能被挡
+    tr3 = TimelineTracker()
+    tr3.observe("S", 100.0, 1000.0, 300.0, True, 1000.0)
+    p3 = tr3.observe("S", 90.0, 1001.0, 300.0, True, 1001.0)
+    assert p3 < 95, "真回退被误挡: %r" % p3
+check("timeline rate and jitter", timeline_rate_and_jitter)
+print("[16s] 快捷键相对 seek（默认关，纯逻辑 + 前台闸门）")
+def hotkey_seek_logic():
+    import media.hotkey_seek as H
+
+    # 组合键解析
+    assert H.parse_combo("ctrl+right") == ({"ctrl"}, 0x27)
+    assert H.parse_combo("left") == (set(), 0x25)
+    assert H.parse_combo("ctrl+shift+p") == ({"ctrl", "shift"}, ord("P"))
+    assert H.parse_combo("bogus+key") == (None, None)
+    assert H.parse_combo("") == (None, None)
+    # 逼近计划
+    assert H.plan(100.0, 130.0, 5) == ("forward", 6)
+    assert H.plan(100.0, 70.0, 5) == ("backward", 6)
+    assert H.plan(100.0, 102.0, 5) == ("none", 0)      # 差值小于半步，不动
+    assert H.plan(0.0, 1000.0, 5, max_presses=10) == ("forward", 10)  # 上限
+    assert H.plan(0.0, 100.0, 0) == ("none", 0)        # 步长非法
+
+    # 前台闸门：不在前台绝不发键
+    sent = []
+    real = H._send_once
+    H._send_once = lambda mods, vk: sent.append((mods, vk))
+    try:
+        cfg = {"forward": "ctrl+right", "backward": "ctrl+left", "step": 5}
+        r = H.hotkey_seek(cfg, 100.0, 130.0, lambda: False)
+        assert r["ok"] is False and r["reason"] == "not-foreground"
+        assert not sent, "不在前台却发了键"
+        # 坏组合键
+        r2 = H.hotkey_seek({"forward": "nope", "step": 5}, 0.0, 100.0,
+                           lambda: True)
+        assert r2["ok"] is False and r2["reason"] == "bad-combo"
+        # 已对齐：不发键
+        r3 = H.hotkey_seek(cfg, 100.0, 101.0, lambda: True)
+        assert r3["ok"] is True and r3["presses"] == 0 and not sent
+        # 前台 + 合法：按次数发键
+        r4 = H.hotkey_seek(cfg, 100.0, 130.0, lambda: True)
+        assert r4["ok"] is True and r4["presses"] == 6
+        assert len(sent) == 6 and sent[0][0] == {"ctrl"}
+    finally:
+        H._send_once = real
+check("hotkey seek logic", hotkey_seek_logic)
+print("[16t] 满配短版本不得触发提前收工（否则正确版本被挤掉）")
+def lyric_no_early_exit_on_bad():
+    """netease 秒回「对不上但逐字+翻译齐全」，kugou 慢 0.6s 回「对得上」。
+    宽限只有 0.3s：若按旧逻辑用满配触发收工，kugou 永远等不到 → 选错。
+    修复后：对不上的满配不触发宽限，会一直等到 kugou。"""
+    import time
+    import lyrics.fetch as F
+
+    bad = {"lines": [[27.0, "a"], [172.0, "c"]],
+           "words": {0: [[27.0, 2.0, "a"]]}, "trans": [[27.0, "译"]],
+           "cover": None, "roma": [], "singer": "孙燕姿",
+           "name": "180度", "cand_duration": 194.0}
+    good = {"lines": [[25.0, "a"], [200.0, "b"], [274.0, "c"]],
+            "words": {0: [[25.0, 2.0, "a"]]}, "trans": [],
+            "cover": None, "roma": [], "singer": "孙燕姿",
+            "name": "180度", "cand_duration": 303.0}
+
+    def fake(src, *a, **k):
+        if src == "kugou":
+            time.sleep(0.6)
+            return good
+        if src == "netease":
+            return bad
+        return None
+
+    real = F._fetch_source
+    F._fetch_source = fake
+    try:
+        res = F._gather_sources("180度 孙燕姿", "180度", "孙燕姿", 303.0,
+                                False, vtags=[])
+        assert res[4] == "kugou", "对不上的满配把正确版本挤掉了，实得 %s" % res[4]
+    finally:
+        F._fetch_source = real
+check("lyric no early exit on bad", lyric_no_early_exit_on_bad)
+print("[16u] 版本判据 / 快捷键计划的边界")
+def version_edge_cases():
+    import lyrics.fetch as F
+    import media.hotkey_seek as H
+
+    # 正常长尾奏不该被判「对不上」：5 分钟歌留 60s 尾奏
+    assert F.corresponds([[20.0, "a"], [240.0, "b"]], 300.0) is True
+    # 只覆盖前一半才判对不上
+    assert F.corresponds([[20.0, "a"], [120.0, "b"]], 300.0) is False
+    # 空/异常输入不崩
+    assert F.corresponds([], 300.0) is True          # 空行不算「对不上」
+    assert F.build_candidates({}, 300.0, "x") == []
+    assert F.build_candidates({"netease": None}, 300.0, "x") == []
+    assert F.cand_fingerprint([[10.0, "x"]]) == (1, 10.0, 10.0)
+    # 快捷键计划：非法输入不炸
+    assert H.plan("x", "y", "z") == ("none", 0)
+    assert H.parse_combo(None) == (None, None)
+    assert H.parse_combo("ctrl") == (None, None)      # 只有修饰键，没主键
+check("version edge cases", version_edge_cases)
+print("[16v] 只缓存对得上时长的版本（防反复丢弃重取）")
+def lyric_no_cache_broken():
+    """把短版本写回缓存会导致下次读又丢弃重取、反复联网。坏版本不落盘。"""
+    import os
+    import tempfile
+    import lyrics.fetch as F
+
+    d = tempfile.mkdtemp()
+    cp = os.path.join(d, "c.json")
+    broken = [[27.0, "a"], [172.0, "c"]]          # 303s 歌的短版本
+    good = [[25.0, "a"], [274.0, "c"]]
+    real_cache, real_gather = F._cache_path, F._gather_sources
+    F._cache_path = lambda _k: cp
+    try:
+        F._gather_sources = lambda *a, **k: (
+            broken, {}, [], None, "netease",
+            {"netease": {"lines": broken}}, True, False, [])
+        F.fetch_lyrics("X", "Y", duration=303.0)
+        assert not os.path.exists(cp), "对不上时长的版本不该写进缓存"
+        F._gather_sources = lambda *a, **k: (
+            good, {0: [[25.0, 2.0, "a"]]}, [], None, "netease",
+            {"netease": {"lines": good, "words": {0: [[25.0, 2.0, "a"]]}}},
+            True, False, [])
+        F.fetch_lyrics("X", "Y", duration=303.0)
+        assert os.path.exists(cp), "对得上时长的版本应缓存"
+        # 时长未知：无从判断，照常缓存
+        cp2 = os.path.join(d, "c2.json")
+        F._cache_path = lambda _k: cp2
+        F._gather_sources = lambda *a, **k: (
+            broken, {}, [], None, "netease",
+            {"netease": {"lines": broken}}, True, False, [])
+        F.fetch_lyrics("X", "Y", duration=0.0)
+        assert os.path.exists(cp2), "时长未知时不应拒绝缓存"
+    finally:
+        F._cache_path, F._gather_sources = real_cache, real_gather
+check("lyric no cache broken", lyric_no_cache_broken)
+print("[16w] 句间空隙降帧重绘（省 CPU，不误延迟下一句）")
+def adaptive_repaint_rate():
+    """逐字在推进→保持 30fps；句间空隙只剩光晕慢呼吸→降到 ~12fps，
+    但会在下一句开始前醒来。断言选中的定时器间隔。"""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import time as _t
+    import lyrics_overlay as L
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+
+    ov = L.LyricOverlay(L.MediaWatcher())
+    ov._hovered = False
+    ov.song = {"title": "x", "artist": "y", "duration": 60.0}
+    ov.status = "PLAYING"
+    ov.style_mode = "native"
+    ov.glow = True
+    ov.lines = [[0.0, "L0"], [10.0, "L1"], [30.0, "L2"]]
+    ov.words = {1: [[10.0, 0.5, "a"], [11.0, 0.5, "b"]]}   # 末字结束于 11.5
+    ov.cur_idx = 1
+    ov._current_text = "L1"
+    ov._next_text = "L2"
+    ov._frame_ms = 33   # 显式设定，测「用的是可配帧率」而非默认值
+    rates = []
+    ov._set_rate = lambda ms: rates.append(ms)
+
+    def frame_at(pos):
+        ov.anchor_pos = pos
+        ov.anchor_ts = _t.monotonic()
+        # 离屏不跑事件循环，动画会永远停在 Running；先停掉，模拟真实稳态
+        ov._line_anim.stop()
+        ov._size_anim.stop()
+        rates.clear()
+        ov._on_frame()
+        return rates[-1] if rates else None
+
+    assert frame_at(10.7) == 33, "逐字推进时应 30fps"       # pos<11.5 在唱
+    assert frame_at(20.0) == 80, "句间空隙应降到 80ms"       # 距下一句 10s
+    r = frame_at(29.95)
+    assert 16 <= r <= 60, "下一句快到时应提前醒来，实得 %s" % r
+check("adaptive repaint rate", adaptive_repaint_rate)
+print("[16x] 轮廓缓存像素等值硬验（不一致就不该合入）")
+def halo_cache_pixel_equal():
+    """同一静态行：缓存 blit 的整窗渲染，必须与绕过缓存、走原 strokePath 逐像素相等。
+
+    几何固定（PAUSED 让 pos 不随时间漂、_line_t=1、无间隙淡化），唯一差别是
+    halo 是 blit 还是现描。相等才证明缓存没改变画面。
+    """
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtGui import QColor, QPixmap
+    import lyrics_overlay as L
+
+    app = QApplication.instance() or QApplication([])
+
+    def build():
+        ov = L.LyricOverlay(L.MediaWatcher())
+        ov._hovered = False
+        ov.song = {"title": "t", "artist": "a", "duration": 269.0}
+        ov.duration = 269.0
+        ov.status = "PAUSED"            # pos 不随时间漂，两次渲染可比
+        ov.anim_style = "slide"
+        ov.glow = False
+        ov.lines = [[i * 6.0, "轮廓缓存像素等值测试句"] for i in range(6)]
+        ov.words = {i: [[i * 6.0 + 0.4 * k, 0.4, "字"] for k in range(10)]
+                    for i in range(6)}
+        ov.cur_idx = 2
+        ov._current_text = ov.lines[2][1]
+        ov._next_text = ov.lines[3][1]
+        ov._line_t = 1.0
+        ov.anchor_pos = 15.0
+        cov = QPixmap(300, 300); cov.fill(QColor("#2a3"))
+        ov.cover_pix = cov
+        ov.accent1 = QColor("#e87aa0")
+        ov.resize(856, 247)
+        ov.show()
+        for _ in range(6):
+            app.processEvents()
+        return ov
+
+    L._HALO_LAYER_CACHE.clear()
+    ov = build()
+    ov.cfg["halo_cache"] = 1
+    img_cached = ov.grab().toImage()          # 走缓存 blit
+
+    # 绕过缓存：_halo_layer_cached 返回 None → 原 strokePath 现描；rise 仍被强制 0
+    L._HALO_LAYER_CACHE.clear()
+    orig = L.LyricOverlay._halo_layer_cached
+    L.LyricOverlay._halo_layer_cached = lambda self, *a, **k: None
+    img_direct = ov.grab().toImage()
+    L.LyricOverlay._halo_layer_cached = orig
+
+    assert img_cached == img_direct, "轮廓缓存与现描不逐像素相等 → 不该合入"
+check("halo cache pixel equal", halo_cache_pixel_equal)
+print("[16y] Lyricify 匹配打分引擎（真实歌对表驱动）")
+def lyric_match_engine():
+    from lyrics import match as M
+    P, VH, H, MED, LOW, NONE_ = 7, 6, 5, 4, 2, 0
+
+    # 标题档位
+    assert M.name_match("180度", "180度") == P
+    assert M.name_match("180度", "180度 (Live)") == VH          # 录音室 vs Live
+    assert M.name_match("180度 (Live)", "180度 (Acoustic)") == H  # 都标版本且不同
+    assert M.name_match("Love Story", "Love Story (Taylor's Version)") == VH
+    assert M.name_match("In Da Club", "In Da Club (Explicit)") == VH
+    assert M.name_match("晴天（现场）", "晴天(现场)") == P         # 全角归一
+    assert M.name_match("平凡之路", "追光者") == NONE_
+    # 歌手档位
+    assert M.artist_match("孙燕姿", "孙燕姿") == P
+    assert M.artist_match("孙燕姿", "某个翻唱号") == NONE_
+    assert M.artist_match("周杰伦, 费玉清", "周杰伦") == VH       # 只差一个
+    # 时长档位（毫秒）
+    assert M.duration_match(303000, 303000) == P
+    assert M.duration_match(303000, 303500) == H
+    assert M.duration_match(303000, 194000) == NONE_            # 短版本差 109s
+    assert M.duration_match(303000, 0) is None                  # 缺时长不参与
+
+    # compare 排序：目标=录音室，候选 录音室 > Live > 翻唱
+    tgt = ("180度", "孙燕姿", 303000)
+    studio = M.compare(*tgt, "180度", "孙燕姿", 303000)
+    live = M.compare(*tgt, "180度 (Live)", "孙燕姿", 303000)
+    cover = M.compare(*tgt, "180度", "某个翻唱号", 265000)
+    assert studio > live > cover, (studio, live, cover)
+    assert M.verdict(studio) == "same"
+    assert M.verdict(cover) in ("weak", "different")
+    # 缺失字段重归一：没给时长时不因缺时长扣分
+    s_nodur = M.compare("180度", "孙燕姿", 0, "180度", "孙燕姿", 0)
+    assert abs(s_nodur - 7.0) < 1e-6, s_nodur
+check("lyric match engine", lyric_match_engine)
+print("[16z] 网易 eapi 逆向模块（加密格式 / YRC 解析 / 商店门控，均不联网）")
+def netease_reverse_module():
+    import binascii
+    from lyrics.reverse import netease_yrc as N
+
+    # eapi 加密产物格式：params=大写HEX，且长度是 16 字节块
+    body = N.eapi_encrypt(b"/api/song/lyric/v1", {"id": 215382, "e_r": True})
+    assert body.startswith("params="), body[:12]
+    hx = body.split("=", 1)[1]
+    assert hx == hx.upper() and len(hx) % 32 == 0, "应为大写HEX且16字节块"
+    assert len(binascii.unhexlify(hx)) % 16 == 0
+
+    # YRC 解析：有 cw → 逐字；只有 tx → 行级
+    yrc = ('{"t":1000,"c":[{"tx":"如","cw":[{"t":[0,300],"w":"如"},'
+           '{"t":[300,600],"w":"果"}]},{"tx":"果"}]}\n'
+           '{"t":5000,"c":[{"tx":"只有文本"}]}')
+    lines, words = N.parse_yrc(yrc)
+    assert [t for t, _ in lines] == [1.0, 5.0], lines
+    assert lines[0][1] == "如果" and lines[1][1] == "只有文本"
+    assert words.get(0) == [[1.0, 0.3, "如"], [1.3, 0.6, "果"]], words
+    assert 1 not in words, "无 cw 不该产出逐字"
+
+    # 商店门控：默认关，非商店显式开启，商店版恒禁用
+    assert N.is_enabled({}) is False                    # 默认关
+    assert N.is_enabled({"reverse_yrc": 1}) is True     # 显式开
+    assert N.is_enabled({"reverse_yrc": 0}) is False    # 显式关
+    old = N.STORE_BUILD
+    N.STORE_BUILD = True
+    try:
+        assert N.is_enabled({"reverse_yrc": 1}) is False, "商店版必须禁用"
+    finally:
+        N.STORE_BUILD = old
+check("netease reverse module", netease_reverse_module)
+print("[16aa] 统一歌词模型：往返无损 + 结构正确（P3.1，未接线）")
+def lyric_model_roundtrip():
+    from lyrics import model as M
+    lines = [[0.0, "第一句"], [26.956, "第二句"], [60.5, "第三句"]]
+    words = {1: [[26.956, 0.5, "第"], [27.456, 0.5, "二句"]]}
+    trans = [[26.956, "trans2"]]
+    roma = [[26.956, "roma2"]]
+    ly = M.from_legacy(lines, words, trans, roma, duration=120.0)
+    assert len(ly.lines) == 3
+    assert ly.lines[1].words[0].start_ms == 26956
+    assert ly.lines[1].words[0].end_ms == 27456          # start + dur
+    assert ly.lines[0].end_ms == 26956                   # 行结束=下一行开始
+    assert ly.lines[2].end_ms == 120000                  # 末行用曲目时长
+    l2, w2, t2, r2 = M.to_legacy(ly)
+    assert l2 == lines, l2
+    assert w2 == words, w2
+    assert t2 == trans, t2
+    assert r2 == roma, r2
+    # 空/异常输入不炸
+    e, ew, et, er = M.to_legacy(M.from_legacy([], {}, [], [], 0.0))
+    assert e == [] and ew == {} and et == [] and er == []
+    # 末行无时长 → 给 8s 尾，不塌成零长
+    only = M.from_legacy([[10.0, "孤行"]], {}, [], [], 0.0)
+    assert only.lines[0].end_ms == 18000
+check("lyric model roundtrip", lyric_model_roundtrip)
+print("[16ab] 常驻歌词窗尊重系统「减少动画」（SKILL 无障碍项）")
+def reduce_motion_gating():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import time as _t
+    from PySide6.QtWidgets import QApplication
+    import lyrics_overlay as L
+
+    app = QApplication.instance() or QApplication([])
+    ov = L.LyricOverlay(L.MediaWatcher())
+    ov._hovered = False
+    ov.song = {"title": "t", "artist": "a", "duration": 60.0}
+    ov.duration = 60.0
+    ov.status = "PLAYING"
+    ov.anim_style = "slide"
+    ov.glow = True
+    ov.lines = [[0.0, "A"], [10.0, "B"], [20.0, "C"]]
+    ov.words = {}
+    ov._trans_map = {}
+    ov._roma_map = {}
+
+    # 减少动画开：换行入场直接到位，不起补间
+    ov.theme_manager.set_reduce_motion(True)
+    assert ov._reduce_motion() is True
+    ov.cur_idx = -1
+    ov._line_t = 0.0
+    ov.anchor_pos = 1.0
+    ov.anchor_ts = _t.monotonic()
+    ov._on_frame()
+    assert ov._line_t == 1.0, ov._line_t
+    assert ov._line_anim.state() != L.QVariantAnimation.Running, "减少动画时不该起入场补间"
+
+    # 减少动画关：换行应起入场补间
+    ov.theme_manager.set_reduce_motion(False)
+    assert ov._reduce_motion() is False
+    ov.cur_idx = -1
+    ov._line_t = 0.0
+    ov.anchor_pos = 1.0
+    ov.anchor_ts = _t.monotonic()
+    ov._on_frame()
+    assert ov._line_anim.state() == L.QVariantAnimation.Running, "正常时该起入场动画"
+check("reduce motion gating", reduce_motion_gating)
+print("[16h] 进度跳转要回读确认（SMTC 会谎报成功）")
+def seek_verify():
+    """实测 QQ 音乐：try_change_playback_position_async 返回 True，位置却按原速
+    继续推进。旧实现无条件把锚点挪到目标 → 歌词错位直到下次校准。"""
+    F = L.seek_took_effect
+    # 真实场景：目标 96.9，回读 87.8（只是正常播放推进），必须判为没跳
+    assert F(87.8, 96.9) is False
+    # 真的跳到了目标附近
+    assert F(97.2, 96.9) is True
+    assert F(99.9, 96.9) is True          # 恰好 3.0s 容差
+    assert F(100.0, 96.9) is False        # 3.1s 超出
+    assert F(None, 96.9) is False
+check("seek verify", seek_verify)
 print("[17] 播放进度锚点连续性（切主题/跳变不抖、不丢同步）")
 def anchor_continuity():
     import time as _t
@@ -523,6 +1814,112 @@ def frozen_report():
     ov._apply_tick(74.0, 200.0, "PLAYING")
     assert abs(ov._current_pos() - 74.0) < 1.2, ov._current_pos()
 check("frozen report immunity", frozen_report)
+print("[17b2] 歌词页滚动：方向 / 范围 / 点选定位 / 平滑（2026-11-28）")
+def lyric_scroll_model():
+    import lyrics_view as V
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    def make(n=20, immersive=False):
+        c = V.LyricsCanvas(lambda s: s)
+        c.resize(600, 400)
+        c.set_content_rect(0, 0, 600, 400)
+        c.set_immersive(immersive)
+        c.set_lyrics([(i * 3.0, "line %d" % i) for i in range(n)], {})
+        c.set_playback(0.0, 0, True)
+        return c
+
+    def wheel(c, angle=120, pixels=0):
+        c.wheelEvent(QWheelEvent(
+            QPointF(100, 100), QPointF(100, 100), QPoint(0, 0), QPoint(0, angle),
+            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+
+    def wheel_px(c, pixels):
+        c.wheelEvent(QWheelEvent(
+            QPointF(100, 100), QPointF(100, 100), QPoint(0, pixels), QPoint(0, 0),
+            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+
+    # 1) 方向：向上滚 → 看过去（行号变小）；向下滚 → 看未来
+    c = make()
+    c.set_playback(30.0, 10, True)
+    c._focus = c._focus_target = 10.0
+    wheel(c, angle=120)
+    assert c._focus_target < 10.0, "向上滚没有回到过去: %s" % c._focus_target
+    c2 = make()
+    c2.set_playback(30.0, 10, True)
+    c2._focus = c2._focus_target = 10.0
+    wheel(c2, angle=-120)
+    assert c2._focus_target > 10.0, "向下滚没有看到未来: %s" % c2._focus_target
+
+    # 2) 触控板只给 pixelDelta 时也要能滚（旧代码只看 angleDelta）
+    c3 = make()
+    before = c3._focus_target
+    wheel_px(c3, -40)
+    assert c3._focus_target != before, "pixelDelta 被忽略，触控板滚不动"
+
+    # 3) 范围夹取：滚到头尾都不许滚进空白
+    c4 = make(n=5)
+    for _ in range(30):
+        wheel(c4, angle=120)
+    lo, hi = c4._focus_limits()
+    assert lo - 1e-6 <= c4._focus_target <= hi + 1e-6, \
+        "滚过头: %s 不在 [%s, %s]" % (c4._focus_target, lo, hi)
+    for _ in range(30):
+        wheel(c4, angle=-120)
+    assert lo - 1e-6 <= c4._focus_target <= hi + 1e-6, \
+        "滚过头: %s 不在 [%s, %s]" % (c4._focus_target, lo, hi)
+
+    # 4) 点选定位必须与绘制几何一致（含手动滚动后、沉浸模式）
+    c5 = make(n=20)
+    c5.set_playback(30.0, 10, True)
+    c5._focus = c5._focus_target = 10.0
+    anchor_y = c5._anchor_effective(c5._focus, 400.0)
+    assert c5._index_at(anchor_y, 400.0) == 10, c5._index_at(anchor_y, 400.0)
+    assert c5._index_at(anchor_y + 3 * c5._line_h, 400.0) == 13
+    c5._focus = c5._focus_target = 4.0
+    anchor5 = c5._anchor_effective(c5._focus, 400.0)
+    assert c5._index_at(anchor5, 400.0) == 4, "手动滚动后点选定位错行"
+
+    c6 = make(n=20, immersive=True)
+    c6.set_playback(30.0, 7, True)
+    c6._focus = c6._focus_target = 7.0
+    anchor6 = c6._anchor_effective(c6._focus, 400.0)
+    assert abs(400.0 * c6._anchor_ratio() - 400.0 * 0.42) < 1e-9
+    assert c6._index_at(anchor6, 400.0) == 7, c6._index_at(anchor6, 400.0)
+
+    # 5) 平滑：换行是渐进的，单帧位移有上限（不许瞬移）
+    c7 = make(n=20)
+    c7.set_playback(3.0, 5, True)
+    c7._focus = c7._focus_target = 5.0
+    c7.set_playback(6.0, 6, True)
+    prev = c7._focus
+    steps = []
+    for _ in range(120):
+        c7._anim_tick(dt=0.016)
+        steps.append(abs(c7._focus - prev))
+        prev = c7._focus
+    assert max(steps) < 0.5, "换行是整格硬跳: %s" % max(steps)
+    assert abs(c7._focus - 6.0) < 0.05, c7._focus
+
+    # 6) 停手后自动回到当前句
+    c8 = make(n=20)
+    c8.set_playback(30.0, 10, True)
+    c8._focus = c8._focus_target = 10.0
+    wheel(c8, angle=120)
+    assert c8._follow is False, "滚动后没有脱离跟随"
+    c8._last_input_t = time.monotonic() - 10.0
+    for _ in range(200):
+        c8._anim_tick(dt=0.016)
+    assert c8._follow is True, "停手后没有回到跟随"
+    assert abs(c8._focus - 10.0) < 0.1, c8._focus
+
+    # 7) 减少动态效果：直接落位，不做弹簧
+    c9 = make(n=20)
+    c9.set_reduce_motion(True)
+    wheel(c9, angle=120)
+    assert abs(c9._focus - c9._focus_target) < 1e-9, \
+        "减少动态效果时没有直接落位: %s vs %s" % (c9._focus, c9._focus_target)
+check("lyric scroll model", lyric_scroll_model)
 print("[17c] _live_pos 只补 SMTC 快照年龄：新鲜快照外推、陈旧/异常时间戳直传")
 def live_pos_snapshot_age():
     import datetime as _dt
@@ -570,6 +1967,116 @@ def zombie_status_precedence():
     assert L._effective_tick_status("PAUSED", False) == "PAUSED"
     assert L._effective_tick_status("PLAYING", False) == "PLAYING"
 check("zombie status precedence", zombie_status_precedence)
+
+print("[17c3b] 反向桥接：SMTC 报 PLAYING 但实际已停 ⇒ 判定真暂停（2026-11-28）")
+def stuck_playing_bridge():
+    # 真暂停：位置停住够久 + 音频确认无声 + 连续两拍成立
+    assert L._stuck_playing_bridge("PLAYING", 3.0, True, 2)
+    # 位置还在推进 ⇒ 绝不改判（正常播放）
+    assert not L._stuck_playing_bridge("PLAYING", 0.0, True, 5)
+    # 冻结时间不够 ⇒ 不改判
+    assert not L._stuck_playing_bridge("PLAYING", 1.0, True, 5)
+    # 设备有声音 ⇒ 不改判（那是 SMTC 僵死，交给正向桥接）
+    assert not L._stuck_playing_bridge("PLAYING", 9.0, False, 5)
+    # streak 防抖
+    assert not L._stuck_playing_bridge("PLAYING", 9.0, True, 1)
+    # 已经不是 PLAYING ⇒ 不适用
+    assert not L._stuck_playing_bridge("PAUSED", 9.0, True, 5)
+check("stuck playing reverse bridge", stuck_playing_bridge)
+
+print("[17c3c] is_process_silent：只在拿到肯定证据时才判静音")
+def process_silent_probe():
+    import threading as _th
+    import time as _t
+    p = L._AudioProbe.__new__(L._AudioProbe)
+    p._lock = _th.Lock()
+    p._table = {}
+    p._stamp = 0.0
+    p._peak = -1.0
+    p._peak_stamp = 0.0
+    p._interval = 1.0
+    # 空表 = 探针不可用 ⇒ 拿不到证据不等于没声音
+    assert p.is_process_silent("QQMusic.exe") is False
+    p._table = {"qqmusic.exe": True}
+    p._stamp = _t.monotonic()
+    p._peak = 0.3
+    p._peak_stamp = _t.monotonic()
+    assert p.is_process_silent("QQMusic.exe") is False      # 在出声
+    p._peak = 0.0
+    assert p.is_process_silent("QQMusic.exe") is True       # 设备静音
+    p._peak = 0.3
+    p._table = {"qqmusic.exe": False}
+    assert p.is_process_silent("QQMusic.exe") is True       # 会话非 ACTIVE
+check("process silence evidence", process_silent_probe)
+
+print("[17c3d] 反向桥接端到端：暂停后歌词必须真冻结，且不得误伤正常播放")
+def stuck_playing_e2e():
+    class _FakeAudio:
+        def __init__(self, silent):
+            self.silent = silent
+
+        def is_active(self, aumid):
+            return not self.silent
+
+        def is_process_silent(self, aumid):
+            return self.silent
+
+        def active_processes(self):
+            return {}
+
+        def device_peak(self):
+            return 0.0 if self.silent else 0.3
+
+    def simulate(positions, silent, step=0.12):
+        """按 watcher 那一拍的真实顺序跑一遍，返回每拍下发的 status。"""
+        w = L.MediaWatcher.__new__(L.MediaWatcher)
+        w._audio = _FakeAudio(silent)
+        w._stuck_streak = 0
+        w._last_raw_pos = None
+        w._pos_frozen_since = 0.0
+        w._stuck_logged = False
+        out = []
+        clock = 0.0
+        for raw_pos in positions:
+            clock += step
+            if (w._last_raw_pos is None
+                    or abs(raw_pos - w._last_raw_pos) > 0.05):
+                w._last_raw_pos = raw_pos
+                w._pos_frozen_since = 0.0
+                frozen_for = 0.0
+            else:
+                if not w._pos_frozen_since:
+                    w._pos_frozen_since = clock
+                frozen_for = clock - w._pos_frozen_since
+            if frozen_for >= L.STUCK_PLAYING_SECONDS:
+                w._stuck_streak += 1
+            else:
+                w._stuck_streak = 0
+            status = "PLAYING"
+            silent_evidence = False
+            if (frozen_for >= L.STUCK_PLAYING_SECONDS
+                    and w._stuck_streak >= 2):
+                silent_evidence = w._audio.is_process_silent("QQMusic.exe")
+            if L._stuck_playing_bridge("PLAYING", frozen_for, silent_evidence,
+                                       w._stuck_streak):
+                status = "PAUSED"
+            out.append(status)
+        return out
+
+    # 用户按暂停：位置停住 + 音频无声 ⇒ 几秒内改判 PAUSED
+    res = simulate([100.0, 100.5, 101.0] + [101.0] * 200, silent=True)
+    assert "PAUSED" in res, "暂停后没有改判成 PAUSED"
+    elapsed = (res.index("PAUSED") + 1) * 0.12
+    assert elapsed <= 4.0, "暂停后 %.1fs 才冻结，太慢" % elapsed
+
+    # 正常播放：位置持续推进 ⇒ 全程 PLAYING，绝不误判
+    res = simulate([100.0 + i * 0.12 for i in range(200)], silent=False)
+    assert all(s == "PLAYING" for s in res), "正常播放被误判成暂停"
+
+    # SMTC 僵死：位置停住但音频有声 ⇒ 反向桥接不得改判（交给正向桥接）
+    res = simulate([100.0] * 200, silent=False)
+    assert all(s == "PLAYING" for s in res), "僵死场景被反向桥接误改判"
+check("stuck playing end-to-end", stuck_playing_e2e)
 
 print("[17c4] QQ 音乐进度校准：解析 / 选值 / 保护期")
 def qq_calib_parsing():
@@ -822,9 +2329,18 @@ def qq_calib_menu_entries():
                 return found
         return None
 
-    pair = find_hbox(p.b_refetch.parentWidget().layout())
-    assert pair is not None, "设置面板头部没有同时容纳校准与重新获取的控制条"
-    assert pair[0] + 1 == pair[1], "设置面板头部校准按钮没有紧挨重新获取"
+    # v3 布局：校准 / 重新获取属于「歌词同步」卡片的首行，不再要求同处一个水平布局；
+    # 这里断言两者仍在同一张卡片里（同一行控件区），避免重构后把按钮丢到别的分区。
+    def enclosing_card(w):
+        while w is not None:
+            if w.objectName() == "card":
+                return w
+            w = w.parentWidget()
+        return None
+
+    card = enclosing_card(p.b_refetch)
+    assert card is not None and card is enclosing_card(p.b_calib), \
+        "设置面板歌词同步卡片没有同时容纳校准与重新获取"
 check("qq calib menu entries", qq_calib_menu_entries)
 
 def qq_calib_action_wiring():
@@ -924,7 +2440,7 @@ def mirror_fallback():
              "files": [("t.ttf", ["https://cdn.jsdelivr.net/x/t.ttf",
                                   "https://ghfast.top/https://github.com/x/t.ttf",
                                   "https://ghproxy.net/https://github.com/x/t.ttf"])]}
-    dst = os.path.join(L.USER_FONT_DIR, "t.ttf")
+    dst = os.path.join(F.USER_FONT_DIR, "t.ttf")
     try:
         calls = []
         class _Resp:
@@ -1146,8 +2662,8 @@ def lyric_quality():
     # 评分：普通 < 带逐字 < 满配（逐字+翻译）；空结果 -1；串词（末行远超时长）要更低
     plain = [[float(i * 5), "第%d句" % i] for i in range(30)]
     bare = L.score_lyrics(plain, None, None, 155.0)
-    worded = L.score_lyrics(plain, {0: [[0.0, 1.0, "第"]]}, None, 155.0)
-    full = L.score_lyrics(plain, {0: [[0.0, 1.0, "第"]]}, [[0.0, "t"]], 155.0)
+    worded = L.score_lyrics(plain, {0: [[0.0, 1.0, "第0句"]]}, None, 155.0)
+    full = L.score_lyrics(plain, {0: [[0.0, 1.0, "第0句"]]}, [[0.0, "t"]], 155.0)
     assert 0 < bare < worded < full, (bare, worded, full)
     assert L.score_lyrics([]) == -1
     assert L.score_lyrics([[0.0, "a"], [900.0, "b"]], None, None, 200.0) < bare
@@ -1241,30 +2757,33 @@ def position_presets():
 check("position presets", position_presets)
 print("[26] 多源并行抓词：快源先到即用、慢源不得拖链路（打桩，不走网络）")
 def parallel_fetch():
-    real = L._fetch_source
+    real = LF._fetch_source
     def mk(lines_n, words_n, trans_n, singer=""):
         lines = [[i * 3.0, "第%d句" % i] for i in range(lines_n)]
-        words = {i: [[i * 3.0, 0.5, "字"]] for i in range(words_n)}
+        words = {i: [[i * 3.0, 0.5, "第%d句" % i]] for i in range(words_n)}
         trans = [[i * 3.0, "t%d" % i] for i in range(trans_n)]
         return {"lines": lines, "words": words, "trans": trans, "cover": None,
                 "singer": singer}
     def run(plan, artist="a", budget_note=""):
         """plan: {源: (延迟秒, 候选或 None)}
         返回 (耗时, lines, words, trans, used, by_src, singer_ok)"""
-        def fake(src, query, tc, ac):
+        def fake(src, query, tc, ac, duration=0.0, vtags=None):
             delay, cand = plan.get(src, (0.0, None))
             if delay:
                 time.sleep(delay)
             return cand
-        L._fetch_source = fake
+        LF._fetch_source = fake
         try:
             t0 = time.perf_counter()
-            lines, words, trans, cover, used, by_src, singer_ok, netdown, roma = L._gather_sources(
-                "q", "t", artist, 200.0, False)
+            # duration=0：这组是**性能/时序**测试，不测时长对应度。传 0 让
+            # corresponds 恒为「对得上」，保留「满配即提前收工、不等慢源」的原意。
+            # （时长对应度由 [16q]/[16t] 专门覆盖。）
+            lines, words, trans, cover, used, by_src, singer_ok, netdown, roma = LF._gather_sources(
+                "q", "t", artist, 0.0, False)
             return (time.perf_counter() - t0, lines, words, trans, used, by_src,
                     singer_ok)
         finally:
-            L._fetch_source = real
+            LF._fetch_source = real
     try:
         # 1) 慢源（LRCLIB 2.2s）绝不能挡住链路：国内源已给满配 → 必须立刻收工
         dt, lines, words, trans, used, _, _ = run({
@@ -1313,7 +2832,7 @@ def parallel_fetch():
         assert used == "qq", "被无逐字的 LRCLIB 覆盖了: " + str(used)
         assert len(lines) == 30
     finally:
-        L._fetch_source = real
+        LF._fetch_source = real
 check("parallel fetch", parallel_fetch)
 def singer_mismatch_guard():
     """错配否决：歌手对不上的候选不能靠「有逐字」抢赢（v2.0.1 起）"""
@@ -1348,24 +2867,24 @@ def singer_mismatch_guard():
                           "杨千嬅", "杨坤")
     assert good > bad, (good, bad)
     # 4) 多源竞速时错配不得胜出（score_lyrics 的 -60 生效）
-    real = L._fetch_source
+    real = LF._fetch_source
     def mk(n, w, singer):
         return {"lines": [[i * 3.0, "第%d句" % i] for i in range(n)],
-                "words": {i: [[i * 3.0, 0.5, "字"]] for i in range(w)},
+                "words": {i: [[i * 3.0, 0.5, "第%d句" % i]] for i in range(w)},
                 "trans": [], "cover": None, "singer": singer}
-    def fake(src, query, tc, ac):
+    def fake(src, query, tc, ac, duration=0.0, vtags=None):
         delay, cand = {"qq": (0.01, mk(40, 40, "杨坤")),      # 错配但逐字齐全
                         "kugou": (0.02, mk(30, 0, "杨千嬅"))
                        }.get(src, (0.0, None))                # 歌手对但只有行级
         if delay:
             time.sleep(delay)
         return cand
-    L._fetch_source = fake
+    LF._fetch_source = fake
     try:
-        _l, _w, _t, _c, used, _b, singer_ok, _nd, _rm = L._gather_sources(
+        _l, _w, _t, _c, used, _b, singer_ok, _nd, _rm = LF._gather_sources(
             "无所谓 杨千嬅", "无所谓", "杨千嬅", 200.0, False)
     finally:
-        L._fetch_source = real
+        LF._fetch_source = real
     assert used == "kugou", "错配的逐字版本抢赢了: " + str(used)
     assert singer_ok, "歌手正确的候选应标记 singer_ok=True"
     # 5) 翻唱元数据 vs 真错配：靠歌词内容交叉验证区分，不能一刀切
@@ -1376,17 +2895,17 @@ def singer_mismatch_guard():
                 "trans": [], "cover": None, "singer": singer}
 
     def probe(plan, artist, title="无所谓"):
-        def fake2(src, query, tc, ac):
+        def fake2(src, query, tc, ac, duration=0.0, vtags=None):
             delay, cand = plan.get(src, (0.0, None))
             if delay:
                 time.sleep(delay)
             return cand
-        L._fetch_source = fake2
+        LF._fetch_source = fake2
         try:
-            return L._gather_sources(title + " " + artist, title, artist,
+            return LF._gather_sources(title + " " + artist, title, artist,
                                      200.0, False)[:7]
         finally:
-            L._fetch_source = real
+            LF._fetch_source = real
 
     # 5a) 两源歌词**不同**且歌手都不符 → 真错配，必须报出来
     _l, _w, _t, _c, used, _b, sk = probe(
@@ -1464,11 +2983,11 @@ check("info line filter", info_line_filter)
 def cache_prune_report():
     """清理缓存：删不掉的文件要如实上报，不能静默说「已清理」"""
     import shutil as _sh, tempfile as _tf
-    real = L.CACHE_DIR
+    real = APP_CACHE.CACHE_DIR
     try:
         # 1) 全部可删 → 删干净、不报错
         d = _tf.mkdtemp(prefix="ds_p1_")
-        L.CACHE_DIR = d
+        APP_CACHE.CACHE_DIR = d
         for i in range(3):
             with open(os.path.join(d, "c%d.json" % i), "w", encoding="utf-8") as f:
                 f.write('{}')
@@ -1478,7 +2997,7 @@ def cache_prune_report():
 
         # 2) 只读文件 → Windows 上最常见的「删不掉」，应清属性后删掉
         d = _tf.mkdtemp(prefix="ds_p2_")
-        L.CACHE_DIR = d
+        APP_CACHE.CACHE_DIR = d
         p = os.path.join(d, "ro.json")
         with open(p, "w", encoding="utf-8") as f:
             f.write('{}')
@@ -1489,13 +3008,13 @@ def cache_prune_report():
 
         # 3) 真删不掉（用目录冒充） → 必须如实返回失败数，供 UI 提示
         d = _tf.mkdtemp(prefix="ds_p3_")
-        L.CACHE_DIR = d
+        APP_CACHE.CACHE_DIR = d
         os.makedirs(os.path.join(d, "locked.json"))   # 删不掉的目录
         failed = L.prune_cache(force=True)
         assert failed and failed > 0, "删不掉却报成功，用户会以为已清干净"
         _sh.rmtree(d, ignore_errors=True)
     finally:
-        L.CACHE_DIR = real
+        APP_CACHE.CACHE_DIR = real
 check("cache prune report", cache_prune_report)
 
 # ======================================================================
@@ -1540,15 +3059,15 @@ def stale_fetch_guard():
     ck(len(ov.lines) == 0, "停止后旧歌词被回填: %r" % (ov.lines,))
     ck(ov.song is None, "停止后 song 应仍为 None")
 
-    # --- 2) 停止后错配结果不得弹气泡
+    # --- 2) 停止后错配结果不得通知用户
     ov2 = _mk_overlay()
     got = []
-    ov2.tray.showMessage = lambda *a, **k: got.append(a)
+    ov2._notify = lambda title, message, *a, **k: got.append((title, message))
     ov2._apply_media({"title": "无所谓", "artist": "杨千嬅", "cover": None})
     mid2 = ov2._req_id
     ov2._apply_media(None)
     ov2._on_fetched((mid2, [[1.0, "随便啦"]], {}, None, [], False))   # 错配
-    ck(not got, "停止后仍弹托盘气泡打扰用户: %r" % (got[:1],))
+    ck(not got, "停止后仍通知用户: %r" % (got[:1],))
 
     # --- 3) 停止后播新歌，旧歌词不得覆盖新歌
     ov3 = _mk_overlay()
@@ -1562,15 +3081,15 @@ def stale_fetch_guard():
     ck("旧歌残留" not in texts, "旧歌词覆盖了新歌: %r" % (texts,))
 
     # --- 4) 气泡文案在 song 为 None 时不得退化（回归二次 bug）
-    #      修好作废逻辑后这条自然不该触发；这里直接验证渲染文案的前置条件：
-    #      有 song 时文案含真实歌手/歌名，不含占位符。
+    #      2.0.11 起错配提示改成「静默通知」（log + 托盘 tooltip，不弹系统
+    #      气泡，避免提示音），所以这里断言 _notify 被调用一次且文案完整。
     ov4 = _mk_overlay()
     got4 = []
-    ov4.tray.showMessage = lambda *a, **k: got4.append(a)
+    ov4._notify = lambda title, message, *a, **k: got4.append((title, message))
     ov4._apply_media({"title": "无所谓", "artist": "杨千嬅", "cover": None})
     rid = ov4._req_id
     ov4._on_fetched((rid, [[1.0, "随便啦"]], {}, None, [], False))
-    ck(len(got4) == 1, "在途错配应弹一次气泡: %r" % (got4[:1],))
+    ck(len(got4) == 1, "在途错配应通知一次: %r" % (got4[:1],))
     if got4:
         msg = got4[0][1]
         ck("杨千嬅" in msg, "气泡缺歌手名: %r" % msg)
@@ -1617,28 +3136,28 @@ def mismatch_ui_flow():
               "trans": [], "sk": False, "words": {}}
     with open(cp, "w", encoding="utf-8") as f:
         _json.dump(seeded, f, ensure_ascii=False)
-    real_gather = L._gather_sources
+    real_gather = LF._gather_sources
     try:
         # 2a) 非严格：命中缓存，且 sk=False 原样透出（界面据此标注）
-        L._gather_sources = lambda *a, **k: ([], {}, [], None, "", {}, True, False, [])
-        cl, _cw, _cv, _ct, sk, _nd, _rm = L.fetch_lyrics("smoke-strict", "smoke-artist")
+        LF._gather_sources = lambda *a, **k: ([], {}, [], None, "", {}, True, False, [])
+        cl, _cw, _cv, _ct, sk, _nd, _rm, _cd = L.fetch_lyrics("smoke-strict", "smoke-artist")
         assert cl == [[0.0, "缓存里的错配歌词"]], cl
         assert sk is False, "缓存里 sk=False 应透出为 singer_ok=False"
         # 2b) 严格：绕过缓存（否则读到的还是这份错的）+ 错配结果直接丢弃
-        L._gather_sources = lambda *a, **k: (
+        LF._gather_sources = lambda *a, **k: (
             [[0.0, "同名歌歌词"]], {}, [], None, "qq", {}, False, False, [])
-        dl, _dw, _dv, _dt, dsk, _nd, _rm = L.fetch_lyrics("smoke-strict", "smoke-artist",
+        dl, _dw, _dv, _dt, dsk, _nd, _rm, _cd = L.fetch_lyrics("smoke-strict", "smoke-artist",
                                                 strict_artist=True)
         assert dl == [], "严格模式应丢弃错配结果: %r" % (dl,)
         assert dsk is False, dsk
         # 2c) 严格 + 歌手对版：正常放行
-        L._gather_sources = lambda *a, **k: (
+        LF._gather_sources = lambda *a, **k: (
             [[0.0, "正确歌手的歌词"]], {}, [], None, "qq", {}, True, False, [])
-        gl, _gw, _gv, _gt, gsk, _nd, _rm = L.fetch_lyrics("smoke-strict", "smoke-artist",
+        gl, _gw, _gv, _gt, gsk, _nd, _rm, _cd = L.fetch_lyrics("smoke-strict", "smoke-artist",
                                                 strict_artist=True)
         assert gl == [[0.0, "正确歌手的歌词"]] and gsk is True, (gl, gsk)
     finally:
-        L._gather_sources = real_gather
+        LF._gather_sources = real_gather
         if _os.path.exists(cp):
             _os.remove(cp)
 
@@ -1704,15 +3223,15 @@ def async_fetch_ordering():
         if not cond:
             fails.append(why)
 
-    real_http, real_fetch = L.http_get, L.fetch_lyrics
+    real_http, real_fetch = LF.http_get, L.fetch_lyrics
     # 封面磁盘缓存必须隔离：真实 CACHE_DIR 里残留的 cover-*.bytes 会让
     # fetch_cover_image 直接命中缓存、根本不发请求，断言「只请求一次」就
     # 变成「一次都没请求」。这是测试隔离问题，不是产品回归。
-    real_cover_dir = L.COVER_CACHE_DIR
-    real_mem_cache = dict(L._COVER_MEMORY_CACHE)
+    real_cover_dir = LF.COVER_CACHE_DIR
+    real_mem_cache = dict(LF._COVER_MEMORY_CACHE)
     cover_tmp = tempfile.mkdtemp(prefix="ds_cover_cache_")
-    L.COVER_CACHE_DIR = cover_tmp
-    L._COVER_MEMORY_CACHE.clear()
+    LF.COVER_CACHE_DIR = cover_tmp
+    LF._COVER_MEMORY_CACHE.clear()
     calls = []
 
     def fake_http(url, headers=None, timeout=8.0):
@@ -1724,14 +3243,15 @@ def async_fetch_ordering():
         return PNG
 
     def fake_fetch(title, artist, prefer_netease=False, duration=0.0,
-                   strict_artist=False):
-        # 2026-11-14 起返回 7 元组（新增 network_down / roma）
+                   strict_artist=False, prefer_src="", prefer_cand=None):
+        # 2026-11-14 起返回 7 元组（新增 network_down / roma）；
+        # v3.0 起返回 8 元组（新增候选表）
         return ([[1.0, "第一条"]], {0: [[1.0, 0.5, "第一条"]]},
-                "https://example.invalid/cover.jpg", [], True, False, [])
+                "https://example.invalid/cover.jpg", [], True, False, [], [])
 
     def run():
         calls[:] = []
-        L.http_get = fake_http
+        LF.http_get = fake_http
         L.fetch_lyrics = fake_fetch
         ov = _mk_overlay()
         stamps = {}
@@ -1785,7 +3305,7 @@ def async_fetch_ordering():
         # --- 过期封面必须丢弃：期间用户已切歌
         t0 = _t.perf_counter()
         ov2 = _mk_overlay()
-        L.http_get = fake_http
+        LF.http_get = fake_http
         L.fetch_lyrics = fake_fetch
         ov2._apply_media({"title": "晴天", "artist": "周杰伦", "cover": None})
         stale_id = ov2._req_id
@@ -1816,7 +3336,7 @@ def async_fetch_ordering():
         buf = QBuffer()
         buf.open(QBuffer.ReadWrite)
         png_q.save(buf, "PNG")
-        L.http_get = fake_http
+        LF.http_get = fake_http
         L.fetch_lyrics = fake_fetch
         ov4._apply_media({"title": "晴天", "artist": "周杰伦",
                           "cover": bytes(buf.data())})
@@ -1828,10 +3348,10 @@ def async_fetch_ordering():
            "SMTC 已带封面却仍下载了封面（%d 次，白流 bandwidth）" % len(calls))
 
     finally:
-        L.http_get, L.fetch_lyrics = real_http, real_fetch
-        L.COVER_CACHE_DIR = real_cover_dir
-        L._COVER_MEMORY_CACHE.clear()
-        L._COVER_MEMORY_CACHE.update(real_mem_cache)
+        LF.http_get, L.fetch_lyrics = real_http, real_fetch
+        LF.COVER_CACHE_DIR = real_cover_dir
+        LF._COVER_MEMORY_CACHE.clear()
+        LF._COVER_MEMORY_CACHE.update(real_mem_cache)
         shutil.rmtree(cover_tmp, ignore_errors=True)
 
     for w in fails:
@@ -1852,10 +3372,10 @@ def config_atomic_write():
         if not cond:
             fails.append(why)
 
-    real = L.CONFIG_PATH
+    real = APP_CONFIG.CONFIG_PATH
     d = _tf.mkdtemp(prefix="ds_cfg_")
     p = os.path.join(d, "config.json")
-    L.CONFIG_PATH = p
+    APP_CONFIG.CONFIG_PATH = p
     try:
         cfg = {"font_scale": 1.35, "color_theme": "aurora", "hotkeys": True,
                "opacity": 0.78, "pos_x": 1840, "pos_y": 320,
@@ -1933,7 +3453,7 @@ def config_atomic_write():
         ck(L.load_config() == {}, "无配置文件时不该返回非空")
 
     finally:
-        L.CONFIG_PATH = real
+        APP_CONFIG.CONFIG_PATH = real
         _sh.rmtree(d, ignore_errors=True)
     for w in fails:
         check("config atomic write",
@@ -1983,18 +3503,18 @@ def font_download_security():
         if not cond:
             fails.append(why)
 
-    real = L.urllib.request.urlopen
+    real = F.urllib.request.urlopen
 
     def run(entry, by_prefix, udir):
         fh, _ = _fake_http_factory(by_prefix)
-        L.urllib.request.urlopen = fh
-        prev = L.USER_FONT_DIR
-        L.USER_FONT_DIR = udir
+        F.urllib.request.urlopen = fh
+        prev = F.USER_FONT_DIR
+        F.USER_FONT_DIR = udir
         try:
             return L.download_font(entry)
         finally:
-            L.urllib.request.urlopen = real
-            L.USER_FONT_DIR = prev
+            F.urllib.request.urlopen = real
+            F.USER_FONT_DIR = prev
 
     # 1) 白名单判定
     ck(L._font_url_allowed("https://cdn.jsdelivr.net/gh/x/y.ttf"),
@@ -2086,11 +3606,11 @@ def font_download_security():
 
     # 5) 钉死的 sha256 不符 → 拒绝、绝不加载来历不明文件
     d4 = _tf.mkdtemp(prefix="ds_fsec4_")
-    L.urllib.request.urlopen = _fake_http_factory({
+    F.urllib.request.urlopen = _fake_http_factory({
         "https://cdn.jsdelivr.net/gh/x/A.ttf": b"TAMPERED-CONTENT",
     })[0]
-    prev4 = L.USER_FONT_DIR
-    L.USER_FONT_DIR = d4
+    prev4 = F.USER_FONT_DIR
+    F.USER_FONT_DIR = d4
     try:
         entry = {"id": "x", "name": "测试", "sha256": "0" * 64,
                  "files": [("A.ttf", ["https://cdn.jsdelivr.net/gh/x/A.ttf"])]}
@@ -2100,8 +3620,8 @@ def font_download_security():
         except RuntimeError as ex:
             ck("sha256" in str(ex), "哈希不符应被拒绝: " + str(ex))
     finally:
-        L.urllib.request.urlopen = real
-        L.USER_FONT_DIR = prev4
+        F.urllib.request.urlopen = real
+        F.USER_FONT_DIR = prev4
         import shutil as _sh
         _sh.rmtree(d4, ignore_errors=True)
 
@@ -2125,10 +3645,10 @@ def idle_power():
     ov.words = {}
     ov.status = "PLAYING"
 
-    # 播放：必须持续重绘
+    # 播放：必须持续重绘（帧率可配 karaoke_fps，断言用的是活动帧率而非硬编码 33）
     assert ov._needs_repaint() is True
     ov._on_frame()
-    assert ov._timer.interval() == 33, ov._timer.interval()
+    assert ov._timer.interval() == ov._frame_ms, ov._timer.interval()
 
     # 暂停且无动画：不该再重绘，定时器降到巡检频率
     ov.status = "PAUSED"
@@ -2165,13 +3685,21 @@ print("[28] UI 美化：柔和描边 / 下拉箭头 / 圆角裁图 / 分段轨�
 def ui_polish():
     from PySide6.QtGui import QPainter, QFont, QFontMetrics
 
-    # ---- 描边必须两层，且「外宽内窄、外淡内深」----
+    # ---- 描边层数可配：默认单层（省 strokePath），halo_layers=2 回双层 ----
+    ov.cfg["halo_layers"] = 1
+    L._HALO_PENS_CACHE.clear()
     pens = L.LyricOverlay._halo_pens(ov, 3.4)
-    assert len(pens) == 2, "柔和描边应为两层，实际 %d" % len(pens)
+    assert len(pens) == 1, "默认应为单层描边，实际 %d" % len(pens)
+    ov.cfg["halo_layers"] = 2
+    L._HALO_PENS_CACHE.clear()
+    pens = L.LyricOverlay._halo_pens(ov, 3.4)
+    assert len(pens) == 2, "halo_layers=2 应为双层，实际 %d" % len(pens)
     outer, inner = pens
     assert outer.width() > inner.width(), (outer.width(), inner.width())
     assert outer.color().alpha() < inner.color().alpha(), \
         "外圈必须比内圈淡（外圈负责柔和过渡，内圈负责边缘清晰度）"
+    ov.cfg.pop("halo_layers", None)
+    L._HALO_PENS_CACHE.clear()
     assert L.LyricOverlay._halo_pens(ov, 0) == (), "halo_w<=0 时不应产生描边"
 
     # ---- 描边真的铺到了字外：同一个字，带描边的墨迹必须更多 ----
@@ -2214,6 +3742,9 @@ def ui_polish():
     # 注意用 grab() 而不是 render()：本环境下 QWidget.render(pixmap) 画不出任何东西
     # （全透明），grab() 才真的走一遍 paintEvent。早先测试 [16] 里的 render() 就是空转。
     seg = L.Segmented([("a", "甲"), ("b", "乙")], "a", h=30)
+    from ui_theme import THEMES as _THEMES
+    dark = _THEMES["ink"]["dark"]
+    seg.set_theme(dark)                          # 轨道色现在来自主题令牌
     seg.resize(200, 30)
     simg = seg.grab().toImage()
 
@@ -2222,7 +3753,7 @@ def ui_polish():
 
     track = simg.pixelColor(180, 15)               # 右半段未选中，露出的应是轨道
     pill = simg.pixelColor(60, 15)                 # 左半段是选中滑块（主色）
-    card_deep = QColor("#14171e")                  # 卡片渐变的最深处
+    card_deep = QColor(dark.surface_raised)         # 卡片底（暗色 raised 面）
     assert track.alpha() == 255, "轨道没画出来（采样全透明说明 grab 失败）"
     assert lum(track) < lum(card_deep) - 4, \
         "分段轨道不够深，会糊在卡片里（轨道 %.1f vs 卡片 %.1f）" % (lum(track), lum(card_deep))
@@ -2243,15 +3774,116 @@ def ui_polish():
 check("ui polish", ui_polish)
 
 
+print("[28b] 浅色对比度门禁：歌词 / 译文 / 强调色 / 迷你按钮 / 分段轨道")
+def light_contrast_gate():
+    """把「浅色可读」变成可断言的数字。
+
+    这些坑都是同一类：深色写死的透明度/颜色被浅色外观原样继承。
+    2.0.13 曾经出现迷你模式按钮 1.10:1、非当前歌词 1.49:1、译文 1.05:1、
+    封面强调色 2.59:1 —— 肉眼能发现，但拦不住下一次回归。
+    """
+    import ui_theme as T
+    import lyrics_view as V
+
+    def _lum(c):
+        r, g, b = T.rgb_of(c)
+        return 0.299 * r + 0.587 * g + 0.114 * b
+
+    light = T.THEMES["ink"]["light"]
+    canvas = V.LyricsCanvas(lambda s: s)
+    canvas.set_theme(light)
+    # 「正在播放」舞台固定为 QQ 音乐式深色封面背景，歌词对比度以舞台底色计算。
+    bg = canvas._bg
+
+    # ---- 非当前歌词行：大字号 >= 3:1（远到第 5 行也不能掉下去）----
+    for dist in range(1, 6):
+        ink = canvas._lyric_ink(255).red()
+        ratio = T.contrast_ratio(
+            T.blend(QColor(ink, canvas._lyric_ink(255).green(),
+                           canvas._lyric_ink(255).blue()), bg,
+                       canvas._dim_alpha(dist) / 255.0), bg)
+        assert ratio >= 3.0, \
+            "舞台第 %d 行歌词只有 %.2f:1（应 >= 3:1）" % (dist, ratio)
+
+    # ---- 当前行「未唱部分」也要看得见 ----
+    ghost = T.blend(canvas._text, bg, canvas._ghost_ink().alpha() / 255.0)
+    assert T.contrast_ratio(ghost, bg) >= 3.0, "当前行未唱部分 < 3:1"
+
+    # ---- 译文（13px 小字）：>= 4.5:1 ----
+    tr = canvas._trans_ink(150)
+    ratio = T.contrast_ratio(
+        T.blend(canvas._text2, bg, tr.alpha() / 255.0), bg)
+    assert ratio >= 4.5, "舞台译文只有 %.2f:1（应 >= 4.5:1）" % ratio
+
+    # ---- 封面取色的强调色：任意浅色封面都要压到 4.5:1 ----
+    for hexc in ("#EF704D", "#F7A8B8", "#F2C14E", "#C9E4DE", "#FFFFFF"):
+        out = T.readable_on(hexc, bg, 4.5)
+        ratio = T.contrast_ratio(out, bg)
+        assert ratio >= 4.45, "封面色 %s 压暗后只有 %.2f:1" % (hexc, ratio)
+
+    # ---- 凹槽必须比卡片更深：深浅两套外观都要成立 ----
+    for theme in (T.THEMES["ink"]["dark"], T.THEMES["ink"]["light"],
+                  T.THEMES["celadon"]["dark"], T.THEMES["celadon"]["light"]):
+        assert _lum(theme.surface_sunken) < _lum(theme.surface_raised) - 4, \
+            "%s/%s 的凹槽不比卡片深（分段控件会浮在卡片上）" % (
+                theme.id, theme.appearance)
+
+    # ---- 迷你模式按钮必须拿到主题，且文字可读 ----
+    bar = V.TitleBar(lambda s: s)
+    bar.set_theme(light)
+    mini = bar.quick_buttons["mini"]
+    assert mini._theme is light, "标题栏没把主题传给迷你模式按钮"
+    pal = mini._palette()
+    assert T.contrast_ratio(pal["text"], light.surface_raised) >= 4.5, \
+        "迷你按钮文字 %.2f:1（应 >= 4.5:1）" % T.contrast_ratio(
+            pal["text"], light.surface_raised)
+
+    # ---- 分段控件：选中文字压在选中底上，未选文字压在轨道上 ----
+    for theme in (light, T.THEMES["ink"]["dark"]):
+        seg = V.ui_glass.GlassButton("甲", variant=V.ui_glass.SEGMENT)
+        seg.set_theme(theme)
+        pal = seg._palette()
+        seg.setChecked(True)
+        assert T.contrast_ratio(pal["text"], pal["surface"]) >= 4.5, \
+            "%s 选中段文字对比不足" % theme.appearance
+        assert T.contrast_ratio(pal["text_muted"], pal["track"]) >= 3.0, \
+            "%s 未选段文字对比不足" % theme.appearance
+check("light contrast gate", light_contrast_gate)
+
+print("[28c] 标题栏左上角：永远显示应用身份（图标 + 应用名），页面名只是 crumb")
+def titlebar_identity():
+    import lyrics_view as V
+    bar = V.TitleBar(lambda s: s)
+    # 应用名常驻标题栏左上角，不随页面切换而变
+    assert bar.app_name.text() == "桌面歌词", bar.app_name.text()
+    # 应用图标用真实 icon.png，不是随手画的字形
+    pm = bar.app_icon.pixmap()
+    assert not pm.isNull(), "标题栏没有应用图标"
+    assert pm.width() >= 16, pm.width()
+    # 侧栏不再重复一份品牌块（否则 40px 内出现两次应用名）
+    sb = V.Sidebar(lambda s: s)
+    labels = [w for w in sb.findChildren(QWidget)
+              if isinstance(w, QLabel) and w.objectName() == "brandname"]
+    assert not labels, "侧栏还有重复的品牌名"
+    # 页面名仍然保留为一条 crumb（辅助信息，不抢左上角）
+    assert bar.page_label.objectName() == "pagecrumb"
+    assert bar.page_label.text() == "正在播放"
+check("titlebar app identity", titlebar_identity)
+
+
 print("[29] 菜单 / 弹层皮肤：右键菜单、托盘菜单、下拉弹层、对话框都不能漏成原生白底")
 def popup_skin():
     from PySide6.QtWidgets import QMenu, QComboBox, QMessageBox
 
-    DARK = "#15181f"
+    DARK = L.ui_theme.MENU_BG
+    theme = ov._current_theme()
+    # 菜单/弹层现在跟随主题（浅色外观下就该是浅底），所以判据改成
+    # 「底色等于当前主题的 raised 面」，而不是写死某个深色十六进制。
+    SKIN = theme.surface_raised if theme is not None else DARK
 
     def is_skinned(m):
         """同一个判据在断言和变异自检里复用，避免"检测逻辑本身失效"。"""
-        return DARK in (m.styleSheet() or "")
+        return SKIN in (m.styleSheet() or "")
 
     # ---- 右键菜单必须套深色皮肤 ----
     # 历史 bug：_show_menu 里漏了 setStyleSheet，于是弹出的是系统原生白底菜单，
@@ -2351,7 +3983,6 @@ def ui_texture():
     ov.cur_idx, ov.status = 0, "PLAYING"
     ov._line_t = 1.0
     ov.glow = ov.show_trans = ov.show_time = ov.show_cover = False
-    ov.edge_fade = False
     ov._current_pos = lambda: 4.5              # 下标 4 的字正好唱到一半
 
     f = ov._font_cur(ov._px(30))
@@ -2398,8 +4029,12 @@ def ui_texture():
     # ---- 质感令牌：面板 QSS 必须真的引用了令牌，且不能有占位符残留 ----
     ov._open_panel()
     qss = _settings_panel(ov).styleSheet()
+    theme = ov._current_theme()
     assert ("border-radius: %dpx" % L.UI_R_CARD) in qss, "卡片圆角没走 UI_R_CARD 令牌"
-    assert L.UI_GROOVE in qss, "凹槽底色没走 UI_GROOVE 令牌"
+    # 凹槽已从写死的 UI_GROOVE 换成主题令牌：断言凹槽色确实来自当前主题，
+    # 而不是又退回某个硬编码十六进制。
+    assert theme.surface_sunken in qss, \
+        "凹槽底色没走主题 surface_sunken（当前主题 %s）" % theme.id
     for ph in ("__A__", "__AL__", "__R_CARD__", "__R_CTRL__", "__R_ICON__",
                "__HI__", "__LO__", "__MID__", "__ARROW__", "__CARD_TOP__",
                "__CARD_BODY__", "__CARD_BOT__", "__CTRL_TOP__", "__CTRL_BOT__",
@@ -2790,6 +4425,10 @@ def first_line_slot():
     纯音乐占位、第一句缩在下一行小字里"的状态 —— 用户会当成"第一行歌词不
     显示"（纯音乐占位更是误导，明明有歌词）。"""
     fake_song()
+    # 前面的用例动过「歌词偏移」滑块；这个用例按绝对时间断言行号，
+    # 必须把偏移归零，否则 9.0s 会被偏移拉回第一句（真正的用例泄漏）。
+    saved_offset = ov.offset
+    ov.offset = 0.0
     ov.lines = [[5.0, "第一句歌词"], [8.0, "第二句歌词"]]
     ov.words = {}
     ov.trans = []
@@ -2834,7 +4473,10 @@ def first_line_slot():
         ov.anchor_pos = 9.0
         ov.anchor_ts = time.monotonic()
         ov._on_frame()
-        assert ov._current_text == "第二句歌词", ov._current_text
+        assert ov._current_text == "第二句歌词", (
+            ov._current_text, "pos=%.2f" % ov._lyric_pos(),
+            "offset=%r" % ov.offset, "idx=%r" % ov.cur_idx,
+            "lines=%r" % (ov.lines,), "status=%r" % ov.status)
         assert ov._line_anim.state() == QVariantAnimation.Running, "切行必须带入场动画"
 
         # 变异自检：把前奏回退换回旧行为（当前行空、第一句压在下一行），上面的
@@ -2853,6 +4495,7 @@ def first_line_slot():
     finally:
         del ov._draw_karaoke
         del ov._draw_plain
+        ov.offset = saved_offset
     ov._reset_line_state()
 check("首句入场落点", first_line_slot)
 
@@ -3276,6 +4919,87 @@ def watchdog_integration():
         assert p2 == 0, "释放后不应再探测到实例"
         L._close_handle(p2)
 check("原生守护进程接入", watchdog_integration)
+
+
+def video_site_filter():
+    """浏览器里的抖音/B 站等视频页不得进入听歌统计；真实歌曲照常记录。"""
+    import listening_store
+    blocked = [
+        {"title": "抖音精选电脑版 - 抖音旗下优质视频平台", "artist": "",
+         "source": "chrome.exe"},
+        {"title": "鬼畜循环", "artist": "",
+         "source": "MicrosoftEdge_8wekyb3d8bbwe!"},
+        {"title": "某视频 - 哔哩哔哩", "artist": "", "source": "firefox.exe"},
+    ]
+    for info in blocked:
+        assert listening_store.is_video_site_media(info), \
+            "视频网站媒体应被拦截: %r" % (info,)
+    # 界面层（媒体监听）必须用同一口径拦截：统计里过滤了、舞台上却还显示
+    # 「抖音精选电脑版」是 2026-11-30 的实际缺陷。
+    import media.watcher as W
+    for info in blocked:
+        assert W._is_ignored_media(info["title"], info["artist"],
+                                   info["source"]), \
+            "视频网页不得进入歌词界面: %r" % (info,)
+    allowed = [
+        {"title": "最后一页 (Live)", "artist": "王赫野/姚晓棠",
+         "source": "QQMusic.exe"},
+        {"title": "Song", "artist": "Artist", "source": "chrome.exe"},
+    ]
+    for info in allowed:
+        assert not listening_store.is_video_site_media(info), \
+            "真实歌曲不应被拦截: %r" % (info,)
+        assert not W._is_ignored_media(info["title"], info["artist"],
+                                       info["source"]), \
+            "真实歌曲不得进入歌词界面的黑名单: %r" % (info,)
+    tmp = tempfile.mkdtemp(prefix="desktop-sing-smoke-listen-")
+    try:
+        store = listening_store.ListeningStore(
+            os.path.join(tmp, "listening.json"))
+        tracker = listening_store.ListeningTracker(store)
+        tracker.on_media(blocked[0])
+        tracker._seconds = 120.0
+        tracker.flush(final=True)
+        assert not store.data["sessions"], "视频网站媒体不应写入听歌统计"
+        tracker.on_media(allowed[0])
+        tracker._seconds = 120.0
+        tracker.flush(final=True)
+        rows = [r for r in store.data["sessions"]
+                if r.get("t") == "最后一页 (Live)"]
+        assert len(rows) == 1, "真实歌曲应写入听歌统计"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def demo_data_purged():
+    """预设演示数据不得出现在听歌统计里。"""
+    import listening_store
+    tmp = tempfile.mkdtemp(prefix="desktop-sing-smoke-demo-")
+    try:
+        path = os.path.join(tmp, "listening.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "sessions": [
+                {"d": "2026-01-01", "k": "夜航西飞\x1f演示歌手",
+                 "t": "夜航西飞", "a": "演示歌手", "s": 8760.0, "n": 72,
+                 "h": 19, "last": time.time()},
+                {"d": "2026-01-02", "k": "抖音精选\x1f",
+                 "t": "抖音精选电脑版 - 抖音旗下优质视频平台", "a": "",
+                 "s": 476.0, "n": 5, "h": 19, "last": time.time()},
+                {"d": "2026-01-03", "k": "江南\x1f林俊杰", "t": "江南",
+                 "a": "林俊杰", "s": 269.0, "n": 1, "h": 19, "last": time.time()},
+            ]}, f, ensure_ascii=False)
+        store = listening_store.ListeningStore(path)
+        titles = [r.get("t") for r in store.data["sessions"]]
+        assert "夜航西飞" not in titles, "预设演示数据应被清除"
+        assert not any("抖音" in (t or "") for t in titles), \
+            "视频网站条目应被清除"
+        assert "江南" in titles, "真实歌曲应保留"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+check("视频网站不进听歌统计", video_site_filter)
+check("预设演示数据自动清除", demo_data_purged)
 
 
 # ---- 收尾：注销热键、还原配置 ----

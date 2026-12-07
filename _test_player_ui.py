@@ -26,8 +26,9 @@ os.environ["DESKTOP_SING_LISTEN_PATH"] = os.path.join(_tmp.name, "listening.json
 
 import lyrics_overlay as L  # noqa: E402
 import lyrics_view as V  # noqa: E402
+import playlists.fetch as PF  # noqa: E402
 from app.lyrics_service import LyricsService  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QSlider, QWidget  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QFontMetrics  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -286,7 +287,7 @@ check("QQ 空歌单/错误响应不产出假曲目",
                             "total_song_num": 1001,
                             "songlist": [{"songname": "A"}]}]}))
 
-original_qq_follow = V._qq_follow
+original_qq_follow = PF._qq_follow
 qq_api_urls = []
 
 
@@ -295,12 +296,12 @@ def _fake_qq_follow(url, **kwargs):
     return url, json.dumps(qq_payload).encode("utf-8")
 
 
-V._qq_follow = _fake_qq_follow
+PF._qq_follow = _fake_qq_follow
 try:
     qq_api_tracks = V._fetch_qq_playlist_tracks(
         "https://y.qq.com/n/ryqq/playlist/1374105607")
 finally:
-    V._qq_follow = original_qq_follow
+    PF._qq_follow = original_qq_follow
 check("QQ 歌单导入请求公开 API 且不取音频",
       len(qq_api_tracks) == 2
       and "disstid=1374105607" in qq_api_urls[0]
@@ -430,7 +431,7 @@ check("网易云空歌单/错误响应不产出假曲目",
                         {"code": 200, "playlist": {
                             "trackCount": 1001, "tracks": [{"name": "A"}]}}))
 
-original_follow = V._platform_follow
+original_follow = PF._platform_follow
 netease_api_urls = []
 
 
@@ -439,12 +440,12 @@ def _fake_netease_follow(url, **kwargs):
     return url, json.dumps(netease_payload).encode("utf-8")
 
 
-V._platform_follow = _fake_netease_follow
+PF._platform_follow = _fake_netease_follow
 try:
     netease_api_tracks = V._fetch_netease_playlist_tracks(
         "https://music.163.com/#/playlist?id=3778678")
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 check("网易云导入请求公开 API 且不取音频",
       len(netease_api_tracks) == 2
       and len(netease_api_urls) == 1
@@ -459,8 +460,8 @@ expected_signature = hashlib.md5(
 check("酷狗签名按 MIT 文档的方案计算",
       kugou_signature == expected_signature, kugou_signature)
 
-original_global_id = V._kugou_playlist_global_id
-original_kugou_payload = V._kugou_api_payload
+original_global_id = PF._kugou_playlist_global_id
+original_kugou_payload = PF._kugou_api_payload
 kugou_params = []
 
 
@@ -483,14 +484,14 @@ def _fake_kugou_payload(params):
     }}
 
 
-V._kugou_playlist_global_id = _fake_global_id
-V._kugou_api_payload = _fake_kugou_payload
+PF._kugou_playlist_global_id = _fake_global_id
+PF._kugou_api_payload = _fake_kugou_payload
 try:
     kugou_tracks = V._fetch_kugou_playlist_tracks(
         "https://www.kugou.com/yy/special/single/9126490.html")
 finally:
-    V._kugou_playlist_global_id = original_global_id
-    V._kugou_api_payload = original_kugou_payload
+    PF._kugou_playlist_global_id = original_global_id
+    PF._kugou_api_payload = original_kugou_payload
 check("酷狗歌单按 global id 分页并解析元数据",
       len(kugou_tracks) == 2
       and kugou_tracks[0]["title"] == "晴天"
@@ -504,16 +505,16 @@ check("酷狗歌单按 global id 分页并解析元数据",
       (kugou_tracks, kugou_params))
 
 kugou_api_urls = []
-V._platform_follow = (
+PF._platform_follow = (
     lambda url, **kwargs: (kugou_api_urls.append(url)
                            or (url, b'{"error_code":0}'))
 )
 try:
-    V._kugou_api_payload({"begin_idx": 100,
+    PF._kugou_api_payload({"begin_idx": 100,
                           "global_collection_id":
                           "collection_3_9126490_4_0"})
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 _kugou_query = dict(urllib.parse.parse_qs(
     urllib.parse.urlparse(kugou_api_urls[0]).query))
 check("酷狗 API 使用签名 gateway 且只取元数据",
@@ -550,12 +551,12 @@ def _fake_kuwo_follow(url, **kwargs):
     ).encode("utf-8")
 
 
-V._platform_follow = _fake_kuwo_follow
+PF._platform_follow = _fake_kuwo_follow
 try:
     kuwo_tracks = V._fetch_kuwo_playlist_tracks(
         "https://www.kuwo.cn/playlist_detail/2952464073")
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 check("酷我歌单解析元数据并去重",
       len(kuwo_tracks) == 2
       and kuwo_tracks[0]["title"] == "晴天"
@@ -581,7 +582,7 @@ migu_payload = {
     },
 }
 migu_api_urls = []
-V._platform_follow = (
+PF._platform_follow = (
     lambda url, **kwargs: (migu_api_urls.append(url)
                            or (url,
                                json.dumps(migu_payload).encode("utf-8")))
@@ -590,7 +591,7 @@ try:
     migu_tracks = V._fetch_migu_playlist_tracks(
         "https://music.migu.cn/v3/music/playlist/115481041")
 finally:
-    V._platform_follow = original_follow
+    PF._platform_follow = original_follow
 check("咪咕歌单解析元数据并去重",
       len(migu_tracks) == 2
       and migu_tracks[0]["artist"] == "周杰伦"
@@ -611,9 +612,9 @@ dispatch_calls = []
 _dispatch_names = ("_fetch_qq_playlist_tracks", "_fetch_netease_playlist_tracks",
                    "_fetch_kugou_playlist_tracks", "_fetch_kuwo_playlist_tracks",
                    "_fetch_migu_playlist_tracks")
-_dispatch_originals = {name: getattr(V, name) for name in _dispatch_names}
+_dispatch_originals = {name: getattr(PF, name) for name in _dispatch_names}
 for _name in _dispatch_names:
-    setattr(V, _name,
+    setattr(PF, _name,
             lambda url, _n=_name: dispatch_calls.append(_n)
             or [{"title": _n, "artist": "", "duration": 0.0,
                  "source": ""}])
@@ -625,7 +626,7 @@ try:
         V._load_playlist_tracks("https://%s/playlist" % _host)
 finally:
     for _name, _func in _dispatch_originals.items():
-        setattr(V, _name, _func)
+        setattr(PF, _name, _func)
 check("歌单导入按平台分派到对应适配器",
       len(dispatch_calls) == 5
       and [name.split("_")[2] for name in dispatch_calls]
@@ -693,12 +694,12 @@ fetch_failures = []
 fetch_thread = V.PlaylistFetchThread("https://example.com/playlist.m3u8")
 fetch_thread.completed.connect(fetch_results.append)
 fetch_thread.failed.connect(fetch_failures.append)
-original_fetch = V._fetch_playlist_bytes
-V._fetch_playlist_bytes = lambda url: sample_playlist.encode("utf-8")
+original_fetch = PF._fetch_playlist_bytes
+PF._fetch_playlist_bytes = lambda url: sample_playlist.encode("utf-8")
 try:
     fetch_thread.run()
 finally:
-    V._fetch_playlist_bytes = original_fetch
+    PF._fetch_playlist_bytes = original_fetch
 app.processEvents()
 check("歌单 URL 导入线程可完成",
       fetch_results == [playlist_tracks]
@@ -719,7 +720,7 @@ for status_lang in ("zh-CN", "zh-TW", "en", "ja"):
     row.show()
     app.processEvents()
     for status_matched in (False, True):
-        row._has_local_lyrics = lambda value=status_matched: value
+        row._has_lyrics = lambda value=status_matched: value
         row._update_status_state()
         app.processEvents()
         status_metrics = QFontMetrics(row.status.font())
@@ -772,17 +773,17 @@ class _RedirectConnection:
     def close(self):
         pass
 
-original_pinned_connection = V._PinnedHTTPSConnection
+original_pinned_connection = PF._PinnedHTTPSConnection
 _RedirectConnection.requests.clear()
-V._PinnedHTTPSConnection = _RedirectConnection
+PF._PinnedHTTPSConnection = _RedirectConnection
 redirect_failure = ""
 try:
     try:
-        V._fetch_playlist_bytes("https://example.com/redirect.m3u")
+        PF._fetch_playlist_bytes("https://example.com/redirect.m3u")
     except Exception as exc:
         redirect_failure = str(exc)
 finally:
-    V._PinnedHTTPSConnection = original_pinned_connection
+    PF._PinnedHTTPSConnection = original_pinned_connection
 check("重定向到私网被拒绝",
       redirect_failure == "private-playlist-host"
       and _RedirectConnection.requests == ["/redirect.m3u"],
@@ -805,7 +806,7 @@ class _FakeTLSContext:
 
 
 tls_context = _FakeTLSContext()
-https_conn = V._PinnedHTTPSConnection(
+https_conn = PF._PinnedHTTPSConnection(
     "raw.githubusercontent.com", 443, timeout=5.0, context=tls_context)
 https_conn.pinned_ip = "93.184.216.34"
 connect_targets = []
@@ -853,16 +854,16 @@ class _PlaylistHTTPSConnection:
         self.closed = True
 
 
-original_resolve = V._playlist_public_addresses
-original_https = V._PinnedHTTPSConnection
+original_resolve = PF._playlist_public_addresses
+original_https = PF._PinnedHTTPSConnection
 _PlaylistHTTPSConnection.instances.clear()
-V._playlist_public_addresses = lambda host: [("93.184.216.34", 0)]
-V._PinnedHTTPSConnection = _PlaylistHTTPSConnection
+PF._playlist_public_addresses = lambda host: [("93.184.216.34", 0)]
+PF._PinnedHTTPSConnection = _PlaylistHTTPSConnection
 try:
-    fetched = V._fetch_playlist_bytes("https://example.com/list.m3u")
+    fetched = PF._fetch_playlist_bytes("https://example.com/list.m3u")
 finally:
-    V._playlist_public_addresses = original_resolve
-    V._PinnedHTTPSConnection = original_https
+    PF._playlist_public_addresses = original_resolve
+    PF._PinnedHTTPSConnection = original_https
 fetched_conn = (_PlaylistHTTPSConnection.instances[0]
                 if _PlaylistHTTPSConnection.instances else None)
 check("https 歌单抓取走 TLS 连接并返回数据",
@@ -883,19 +884,19 @@ class _MultiIpConnection(_PlaylistHTTPSConnection):
 
 
 _MultiIpConnection.attempts.clear()
-V._playlist_public_addresses = lambda host: [
+PF._playlist_public_addresses = lambda host: [
     ("203.0.113.10", 0), ("203.0.113.11", 0)]
-V._PinnedHTTPSConnection = _MultiIpConnection
+PF._PinnedHTTPSConnection = _MultiIpConnection
 multi_ip_data = b""
 multi_ip_error = ""
 try:
     try:
-        multi_ip_data = V._fetch_playlist_bytes("https://example.com/list.m3u")
+        multi_ip_data = PF._fetch_playlist_bytes("https://example.com/list.m3u")
     except Exception as exc:
         multi_ip_error = str(exc)
 finally:
-    V._playlist_public_addresses = original_resolve
-    V._PinnedHTTPSConnection = original_https
+    PF._playlist_public_addresses = original_resolve
+    PF._PinnedHTTPSConnection = original_https
 check("多 IP 回退：首个地址超时后改用下一个",
       multi_ip_data.startswith(b"#EXTM3U") and not multi_ip_error
       and _MultiIpConnection.attempts == ["203.0.113.10", "203.0.113.11"],
@@ -911,20 +912,20 @@ class _DeadIpConnection(_PlaylistHTTPSConnection):
 
 
 _DeadIpConnection.attempts.clear()
-V._playlist_public_addresses = lambda host: [
+PF._playlist_public_addresses = lambda host: [
     ("203.0.113.20", 0), ("203.0.113.21", 0)]
-V._PinnedHTTPSConnection = _DeadIpConnection
+PF._PinnedHTTPSConnection = _DeadIpConnection
 dead_ip_error = ""
 dead_ip_type = ""
 try:
     try:
-        V._fetch_playlist_bytes("https://example.com/list.m3u")
+        PF._fetch_playlist_bytes("https://example.com/list.m3u")
     except Exception as exc:
         dead_ip_error = str(exc)
         dead_ip_type = type(exc).__name__
 finally:
-    V._playlist_public_addresses = original_resolve
-    V._PinnedHTTPSConnection = original_https
+    PF._playlist_public_addresses = original_resolve
+    PF._PinnedHTTPSConnection = original_https
 check("多 IP 回退：全部失败时抛最后一个错误",
       dead_ip_type == "ConnectionResetError"
       and _DeadIpConnection.attempts == ["203.0.113.20", "203.0.113.21"],
@@ -967,19 +968,24 @@ app.processEvents()
 check("主播放器窗口可构造", player.isVisible(), player.size())
 check("窗口标题正确", "正在播放" in player.windowTitle(),
       player.windowTitle())
-check("进度条挂在播放条下", player.now.slider.parent() is player.now.bar,
-      type(player.now.slider.parent()).__name__)
-check("进度条可见且有宽度", player.now.slider.isVisible()
-      and player.now.slider.width() >= 80, player.now.slider.geometry())
-check("进度条与播放条相交",
-      player.now.slider.geometry().intersects(player.now.bar.rect()),
-      (player.now.slider.geometry(), player.now.bar.rect()))
-check("进度值已更新", player.now.slider.value() == 300,
-      player.now.slider.value())
-check("播放条滑轨左右对称",
-      player.now.slider.x() == 20
-      and player.now.bar.width() - player.now.slider.geometry().right() - 1 == 20,
-      (player.now.slider.x(), player.now.slider.geometry().right(),
+check("进度刻度带挂在播放条下", player.now.ribbon.parent() is player.now.bar,
+      type(player.now.ribbon.parent()).__name__)
+check("进度刻度带可见且有宽度", player.now.ribbon.isVisible()
+      and player.now.ribbon.width() >= 80, player.now.ribbon.geometry())
+check("进度刻度带与播放条相交",
+      player.now.ribbon.geometry().intersects(player.now.bar.rect()),
+      (player.now.ribbon.geometry(), player.now.bar.rect()))
+check("播放条已不再使用滑条",
+      not player.now.bar.findChildren(QSlider),
+      [type(w).__name__ for w in player.now.bar.findChildren(QWidget)])
+check("进度值已更新", abs(player.now.ribbon._pos - 72.0) < 0.01
+      and abs(player.now.ribbon._duration - 240.0) < 0.01,
+      (player.now.ribbon._pos, player.now.ribbon._duration))
+check("播放条刻度带左右对称",
+      player.now.ribbon.x() == (player.now.bar.width()
+                                - player.now.ribbon.geometry().right() - 1)
+      and player.now.ribbon.x() > 0,
+      (player.now.ribbon.x(), player.now.ribbon.geometry().right(),
        player.now.bar.width()))
 check("QSizeGrip 透明且收在圆角内",
       isinstance(player.grip, V._SizeGrip)
@@ -998,8 +1004,9 @@ check("榜首时长使用强调色",
       (player.report.artist_meta.objectName(),
        "QLabel#artistMeta" in player.shell.styleSheet()))
 check("报告空态给出明确的 20 秒规则",
-      player.report.empty.isVisible()
-      and "20" in player.report.empty.text(), player.report.empty.text())
+      player.report.empty_card.isVisible()
+      and "20" in player.report.empty_hint.text(),
+      player.report.empty_hint.text())
 check("报告空态隐藏零值图表",
       not player.report.spark.isVisible()
       and not player.report.artist_card.isVisible()
@@ -1008,7 +1015,8 @@ check("报告空态隐藏零值图表",
        player.report.today.isVisible()))
 
 narrow_report = V.ReportPage(L._tr)
-narrow_report.resize(884, 620)
+# 620 高已能放下全部内容（报告页两次收紧后内容高 566），压到 520 才真正触发滚动。
+narrow_report.resize(884, 520)
 narrow_report.set_stats({
     "total_seconds": 7200, "month_tracks": 12, "month_minutes": 120,
     "streak": 4, "active_days": 9, "daily": [],
@@ -1096,7 +1104,7 @@ app.processEvents()
 playlist_rows = current_playlist_rows()
 check("歌单行可构造", len(playlist_rows) == 1
       and playlist_rows[0].title.text() == "示例曲目", playlist_rows)
-check("本地歌词缓存行显示已就绪",
+check("歌词缓存行显示已就绪",
       playlist_rows[0].status.property("matched") == "1"
       and "歌词已就绪" in playlist_rows[0].status.text()
       and playlist_rows[0].status.text().startswith("✓"),
@@ -1111,17 +1119,18 @@ player.playlist.track_selected.connect(selected_tracks.append)
 playlist_rows[0].click()
 app.processEvents()
 check("点击曲目进入歌词页",
-      player.stack.currentWidget() is player.now
+      (player.stack.currentWidget() is player.now
+       or player.stack.currentWidget().isAncestorOf(player.now))
       and selected_tracks == playlist_tracks
       and player._playlist_track == playlist_tracks[0],
       (player.stack.currentWidget(), selected_tracks, player._playlist_track))
-player.grab().save("_player_playlist_track_opened.png")
+player.grab().save(os.path.join(tempfile.gettempdir(), "player_playlist_track_opened.png"))
 player.navigate("history")
 app.processEvents()
 playlist_rows = player.playlist.findChildren(V.PlaylistRowButton)
 check("选中曲目状态保持", playlist_rows[0].isChecked(),
       playlist_rows[0].isChecked())
-player.grab().save("_player_playlist_selected.png")
+player.grab().save(os.path.join(tempfile.gettempdir(), "player_playlist_selected.png"))
 
 playlist_tracks = [
     playlist_tracks[0],
@@ -1228,14 +1237,15 @@ app.processEvents()
 QTest.keyClick(playlist_rows[2], Qt.Key_Return)
 app.processEvents()
 check("回车激活歌单行",
-      player.stack.currentWidget() is player.now
+      (player.stack.currentWidget() is player.now
+       or player.stack.currentWidget().isAncestorOf(player.now))
       and playlist_rows[2].isChecked()
       and selected_tracks[-1] == playlist_tracks[2],
       (player.stack.currentWidget(), [row.isChecked() for row in playlist_rows],
        selected_tracks[-1]))
 check("未匹配曲目进入明确空态",
-      player.now.canvas.empty_message_key == "未找到本地歌词"
-      and player.now.canvas.empty_description_key == "请添加本地歌词文件后再试。",
+      player.now.canvas.empty_message_key == "未找到歌词"
+      and player.now.canvas.empty_description_key == "换个歌名或稍后重试。",
       (player.now.canvas.empty_message_key,
        player.now.canvas.empty_description_key))
 playlist_rows[0].click()
@@ -1260,7 +1270,7 @@ app.processEvents()
 check("进入沉浸模式", player._immersive and not player.sidebar.isVisible(),
       player._immersive)
 check("沉浸入口只在舞台区一处",
-      set(player.titlebar.quick_buttons) == {"mini"}
+      set(player.titlebar.quick_buttons) == {"mini", "saver"}
       and player.now.immersive_btn.text() == "退出沉浸",
       (sorted(player.titlebar.quick_buttons),
        player.now.immersive_btn.text()))
@@ -1286,10 +1296,10 @@ app.processEvents()
 check("set_ui_lang 联动刷新播放器",
       "Desktop-sing" in player.windowTitle()
       and not _has_cjk(player.windowTitle())
-      and player.sidebar.brand_name.text() == "Desktop-sing"
+      and player.titlebar.app_name.text() == "Desktop-sing"
       and player.now.immersive_btn.text() == "Immersive lyrics"
       and player.now.source.text() == "Now playing",
-      (player.windowTitle(), player.sidebar.brand_name.text(),
+      (player.windowTitle(), player.titlebar.app_name.text(),
        player.now.immersive_btn.text(), player.now.source.text()))
 
 L.set_ui_lang("en")
@@ -1298,8 +1308,8 @@ app.processEvents()
 check("切 en 后窗口标题无中文",
       "Desktop-sing" in player.windowTitle()
       and not _has_cjk(player.windowTitle()), player.windowTitle())
-check("切 en 后侧栏品牌", player.sidebar.brand_name.text() == "Desktop-sing",
-      player.sidebar.brand_name.text())
+check("切 en 后标题栏应用名", player.titlebar.app_name.text() == "Desktop-sing",
+      player.titlebar.app_name.text())
 check("切 en 后沉浸按钮", player.now.immersive_btn.text() == "Immersive lyrics",
       player.now.immersive_btn.text())
 check("切 en 后迷你模式按钮",
@@ -1340,20 +1350,29 @@ app.processEvents()
 # ---- English plural forms and playlist success message ----------------------
 L.set_ui_lang("en")
 report = V.ReportPage(L._tr)
+# 统计卡把「数字大、单位小」拆成两段 span，断言要先剥标签再比。
+def _tile_text(tile):
+    html = tile.value.text()
+    if "<span" in html:
+        import re as _re
+        html = _re.sub(r"<[^>]+>", "", html).replace("&nbsp;", " ")
+    return html.strip()
+
+
 report.set_stats({"total_seconds": 61, "month_tracks": 1,
-                  "streak": 1, "active_days": 1})
-check("en 单数: 1 track / 1 day / 1 day",
-      (report.track_count.text(), report.streak.value.text(),
-       report.active.value.text()) == ("1 track", "1 day", "1 day"),
-      (report.track_count.text(), report.streak.value.text(),
-       report.active.value.text()))
+                  "month_plays": 1, "month_artists": 1})
+check("en 单数: 1 track / 1 play / 1 artist",
+      (report.track_count.text(), _tile_text(report.plays),
+       _tile_text(report.artists)) == ("1 track", "1 play", "1 artist"),
+      (report.track_count.text(), _tile_text(report.plays),
+       _tile_text(report.artists)))
 report.set_stats({"total_seconds": 61, "month_tracks": 3,
-                  "streak": 2, "active_days": 4})
-check("en 复数: 3 tracks / 2 days / 4 days",
-      (report.track_count.text(), report.streak.value.text(),
-       report.active.value.text()) == ("3 tracks", "2 days", "4 days"),
-      (report.track_count.text(), report.streak.value.text(),
-       report.active.value.text()))
+                  "month_plays": 7, "month_artists": 4})
+check("en 复数: 3 tracks / 7 plays / 4 artists",
+      (report.track_count.text(), _tile_text(report.plays),
+       _tile_text(report.artists)) == ("3 tracks", "7 plays", "4 artists"),
+      (report.track_count.text(), _tile_text(report.plays),
+       _tile_text(report.artists)))
 report.deleteLater()
 row_single = V.HistoryRow({"title": "One", "artist": "A", "plays": 1}, L._tr)
 row_many = V.HistoryRow({"title": "Two", "artist": "B", "plays": 3}, L._tr)
@@ -1395,6 +1414,49 @@ with open(L.CONFIG_PATH, encoding="utf-8") as f:
     saved = json.load(f)
 check("重新开启听歌统计会持久化", saved.get("listen_stats") is True,
       saved.get("listen_stats"))
+
+# ---- Settings page structure (embedded vs standalone) ---------------------
+from PySide6.QtWidgets import QLabel  # noqa: E402
+
+page = player.settings_page
+check("嵌入设置页 embedded=True", page.panel.embedded is True)
+check("嵌入设置页 head 卡不可见", not page.panel._head.isVisibleTo(page.panel))
+check("嵌入设置页无播放控制按钮",
+      all(not getattr(page.panel, name).isVisibleTo(page.panel)
+          for name in ("b_prev", "b_toggle", "b_next", "b_saver")))
+check("嵌入设置页隐藏打开播放器",
+      not page.panel.open_player_btn.isVisibleTo(page.panel))
+check("嵌入设置页同步卡包含校准进度",
+      page.panel._sync_card.isAncestorOf(page.panel.b_calib))
+check("嵌入设置页同步卡包含重新获取歌词",
+      page.panel._sync_card.isAncestorOf(page.panel.b_refetch))
+check("独立设置面板保留 head 卡", panel._head.isVisibleTo(panel))
+check("独立设置面板保留播放控制", panel.b_prev.isVisibleTo(panel))
+check("独立设置面板保留打开播放器", panel.open_player_btn.isVisibleTo(panel))
+check("独立设置面板同步卡不含歌词工具",
+      not panel._sync_card.isAncestorOf(panel.b_calib))
+card_titles = [lb.text() for lb in page.panel.findChildren(QLabel)
+               if lb.objectName() == "cardtitle"]
+check("设置页恰好一个「歌词外观」标题",
+      card_titles.count(L._tr("歌词外观")) == 1 and L._tr("外观") not in card_titles,
+      card_titles)
+check("设置页只有一个「应用主题」标题",
+      page.appearance.title.text() == L._tr("应用主题") and L._tr("外观") not in
+      [lb.text() for lb in page.findChildren(QLabel)
+       if lb.objectName() == "appearanceTitle"],
+      page.appearance.title.text())
+
+rows = L._queue_rows_from_elements([
+    ("播放队列", 50020, [20, 33, 64, 21]),
+    ("共821首歌曲", 50020, [20, 107, 65, 15]),
+    ("千千阕歌", 50020, [69, 230, 53, 18]),
+    ("力", 50020, [128, 232, 21, 12]),
+    ("陈慧娴", 50020, [69, 252, 36, 16]),
+    ("", 50033, [0, 0, 448, 373]),
+])
+check("QQ 队列按歌名列解析",
+      len(rows) == 1 and rows[0]["title"] == "千千阕歌"
+      and rows[0]["artist"] == "陈慧娴", rows)
 
 player._timer.stop()
 player.hide()

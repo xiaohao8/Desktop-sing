@@ -66,6 +66,10 @@ print("== 3. 端到端：僵死期间继续走字，音频停掉立即冻结 =="
 ov = types.SimpleNamespace(
     status="PLAYING", anchor_pos=104.7, anchor_ts=time.monotonic(),
     _last_tick_pos=104.7, _frozen_report=False, duration=229.7,
+    _pause_hold_until=0.0, _calib_smtc_pos=None, _calib_blocked_logged=False,
+    _drift_n=0, _bad_dur=False,
+    listen_tracker=types.SimpleNamespace(on_tick=lambda *a: None),
+    _maybe_audit_lyric_fit=lambda *a, **k: None,
     _apply_pause_opacity=lambda: None)
 
 
@@ -74,6 +78,9 @@ def pos_now():
     if ov.status == "PLAYING":
         return ov.anchor_pos + (time.monotonic() - ov.anchor_ts)
     return ov.anchor_pos
+
+
+ov._current_pos = pos_now
 
 
 # 3a 僵死：SMTC 反复报同一个 pos（104.7），桥接把 status 改判 PLAYING

@@ -1,0 +1,442 @@
+{
+  "line_budget": 5000,
+  "rows": [
+    {
+      "file": "fonts.py",
+      "lines": 459,
+      "classes": 0,
+      "functions": 13,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [
+        {
+          "line": 6,
+          "module": "urllib.request"
+        },
+        {
+          "line": 121,
+          "module": "urllib.parse"
+        }
+      ],
+      "oversize": false
+    },
+    {
+      "file": "i18n.py",
+      "lines": 1369,
+      "classes": 0,
+      "functions": 4,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "listening_store.py",
+      "lines": 483,
+      "classes": 2,
+      "functions": 9,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "lyrics_overlay.py",
+      "lines": 5612,
+      "classes": 2,
+      "functions": 39,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "lyrics_view.py",
+      "lines": 4666,
+      "classes": 25,
+      "functions": 14,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui_glass.py",
+      "lines": 426,
+      "classes": 1,
+      "functions": 4,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui_theme.py",
+      "lines": 915,
+      "classes": 2,
+      "functions": 9,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/__init__.py",
+      "lines": 10,
+      "classes": 0,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/bootstrap.py",
+      "lines": 111,
+      "classes": 0,
+      "functions": 5,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [
+        {
+          "line": 10,
+          "module": "urllib.request"
+        }
+      ],
+      "oversize": false
+    },
+    {
+      "file": "app/cache.py",
+      "lines": 87,
+      "classes": 0,
+      "functions": 2,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/config.py",
+      "lines": 101,
+      "classes": 0,
+      "functions": 3,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/context.py",
+      "lines": 80,
+      "classes": 2,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/env.py",
+      "lines": 34,
+      "classes": 0,
+      "functions": 1,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/lyrics_service.py",
+      "lines": 78,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/media_service.py",
+      "lines": 38,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/runtime.py",
+      "lines": 37,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "app/shell.py",
+      "lines": 124,
+      "classes": 1,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui/__init__.py",
+      "lines": 2,
+      "classes": 0,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui/chrome.py",
+      "lines": 553,
+      "classes": 0,
+      "functions": 21,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui/saver.py",
+      "lines": 614,
+      "classes": 2,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui/tints.py",
+      "lines": 104,
+      "classes": 0,
+      "functions": 5,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "ui/widgets.py",
+      "lines": 554,
+      "classes": 5,
+      "functions": 1,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/__init__.py",
+      "lines": 71,
+      "classes": 0,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/hotkey_seek.py",
+      "lines": 123,
+      "classes": 0,
+      "functions": 4,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/lyrics_choice.py",
+      "lines": 121,
+      "classes": 0,
+      "functions": 10,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/netease_log.py",
+      "lines": 428,
+      "classes": 1,
+      "functions": 7,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [
+        {
+          "line": 28,
+          "module": "urllib.parse"
+        }
+      ],
+      "oversize": false
+    },
+    {
+      "file": "media/qq_seek.py",
+      "lines": 376,
+      "classes": 0,
+      "functions": 17,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/song_offset.py",
+      "lines": 113,
+      "classes": 0,
+      "functions": 7,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/timeline.py",
+      "lines": 234,
+      "classes": 1,
+      "functions": 4,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/title_source.py",
+      "lines": 266,
+      "classes": 1,
+      "functions": 5,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "media/watcher.py",
+      "lines": 2317,
+      "classes": 7,
+      "functions": 34,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "lyrics/__init__.py",
+      "lines": 141,
+      "classes": 0,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "lyrics/fetch.py",
+      "lines": 2418,
+      "classes": 0,
+      "functions": 77,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [
+        {
+          "line": 17,
+          "module": "urllib.parse"
+        },
+        {
+          "line": 18,
+          "module": "urllib.request"
+        }
+      ],
+      "oversize": false
+    },
+    {
+      "file": "lyrics/match.py",
+      "lines": 238,
+      "classes": 0,
+      "functions": 10,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "lyrics/model.py",
+      "lines": 108,
+      "classes": 3,
+      "functions": 4,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "playlists/__init__.py",
+      "lines": 67,
+      "classes": 0,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "playlists/fetch.py",
+      "lines": 1118,
+      "classes": 2,
+      "functions": 45,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [
+        {
+          "line": 9,
+          "module": "http.client"
+        },
+        {
+          "line": 17,
+          "module": "urllib.parse"
+        }
+      ],
+      "oversize": false
+    },
+    {
+      "file": "integrations/__init__.py",
+      "lines": 12,
+      "classes": 0,
+      "functions": 0,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    },
+    {
+      "file": "integrations/hotkeys.py",
+      "lines": 147,
+      "classes": 1,
+      "functions": 1,
+      "hex_literals": [],
+      "qcolor_literals": [],
+      "network_imports": [],
+      "oversize": false
+    }
+  ],
+  "totals": {
+    "lines": 24755,
+    "classes": 61,
+    "functions": 355,
+    "hex_literals": 0,
+    "qcolor_literals": 0,
+    "network_imports": 8,
+    "files": 39,
+    "oversize": []
+  }
+}

@@ -1,0 +1,18 @@
+桌面歌词内置字体许可说明 / Bundled Font Notices
+
+本安装包内置以下两款免费商用字体：
+This package bundles the following two freely licensed fonts:
+
+1. Noto Sans SC / 思源黑体
+   来源 Source: https://github.com/google/fonts/tree/main/ofl/notosanssc
+   许可 License: SIL Open Font License 1.1
+   完整许可文本见 NotoSansSC-OFL.txt。
+
+2. 钉钉进步体 / DingTalk JinBuTi
+   来源 Source: https://github.com/muzihuaner/txfont
+   授权：钉钉官方免费商用字体；仅可按原样使用，不得修改字体文件。
+   License: free for commercial use; the font file may not be modified.
+
+本安装包不包含 MiSans、Microsoft YaHei UI、Segoe UI 字体文件。
+MiSans 仅在用户系统已安装时调用；微软雅黑与 Segoe UI 不作为默认字体，也不打包。
+This package does not contain MiSans, Microsoft YaHei UI, or Segoe UI font files.
