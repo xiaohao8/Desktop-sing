@@ -232,7 +232,7 @@ THEMES: dict[str, dict[str, Theme]] = {
     },
     "celadon": {
         "dark": _theme(
-            "celadon", "霜白", "dark",
+            "celadon", "米白", "dark",
             "#0C0C0E", "#16161A", "#1E1E24", "#08080A", "#26262D",
             "#EDEDEF", "#A9A9B4", "#8E8E9A", "#5E5E68",
             "rgba(255,255,255,.09)", "rgba(255,255,255,.16)", "rgba(255,255,255,.07)",
@@ -243,7 +243,7 @@ THEMES: dict[str, dict[str, Theme]] = {
             "rgba(255,255,255,.20)", "rgba(255,255,255,.16)",
         ),
         "light": _theme(
-            "celadon", "霜白", "light",
+            "celadon", "米白", "light",
             "#F5F3EE", "#F1EEE7", "#FFFFFF", "#EAE7DF", "#F1EEE7",
             "#17161A", "#55535E", "#5E5C67", "#9B99A3",
             "rgba(23,22,26,.10)", "rgba(23,22,26,.18)", "rgba(23,22,26,.08)",

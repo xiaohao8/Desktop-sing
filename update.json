@@ -1,12 +1,11 @@
 {
-  "version": "2.1.1",
-  "name": "Desktop-sing v2.1.1",
-  "url": "https://github.com/xiaohao8/Desktop-sing/releases/download/v2.1.1/Desktop-sing-v2.1.1-setup.exe",
+  "version": "2.1.2",
+  "name": "Desktop-sing v2.1.2",
+  "url": "https://github.com/xiaohao8/Desktop-sing/releases/download/v2.1.2/Desktop-sing-v2.1.2-setup.exe",
   "lanzou_status": "pending",
-  "lanzou_note": "2.1.1 暂无蓝奏云镜像，更新弹窗会回落到 GitHub 直链。",
+  "lanzou_note": "2.1.2 暂无蓝奏云镜像，更新弹窗会回落到 GitHub 直链。",
   "notes": [
-    "【修复】切换「正在播放 / 听歌报告 / 设置」时内容区整块发暗约 0.5 秒的黑影（去掉页面上盖的过渡纱层，切页一次落定）",
-    "【修复】主窗口最小化后点桌面 / 任务栏图标唤不起来：同版本再次启动改为唤醒已有窗口并置前，不再重启进程",
-    "【界面】移除界面里的第三方平台名（QQ 音乐 / 网易云音乐等），统一为「播放器 / 歌单 / 播放列表 / 播放队列」中性表述"
+    "【界面】浅色配色显示名「霜白」改为「米白」（英文 Ivory / 日文 生成り），与实际的暖纸底色相符",
+    "【界面】设置页新增「关于」卡片：版本号与反馈邮箱 3543601929@qq.com，点邮箱直接起邮件"
   ]
 }

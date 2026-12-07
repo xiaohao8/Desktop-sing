@@ -7,11 +7,12 @@ import threading
 import traceback
 
 from PySide6.QtCore import (
-    QEvent, QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer,
+    QEvent, QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QUrl,
     QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QPixmap,
+    QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QPainter, QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QGraphicsOpacityEffect,
@@ -651,6 +652,21 @@ class SettingsPanel(QWidget):
         keys_row.layout().setContentsMargins(0, 4, 0, 6)
         l6.addWidget(keys_row)
         cv.addWidget(c6)
+
+        # ---- 关于 ----
+        # 反馈渠道：商店版也要有可联系的邮箱（政策要求提供支持方式），
+        # 点一下直接拉起系统邮件客户端。
+        c8, l8 = make_card(_tr("关于"))
+        b_mail = QPushButton("3543601929@qq.com")
+        b_mail.setObjectName("ghost")
+        b_mail.setCursor(Qt.PointingHandCursor)
+        b_mail.setToolTip(_tr("点击写邮件"))
+        b_mail.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("mailto:3543601929@qq.com")))
+        l8.addWidget(make_row(_tr("反馈邮箱"), b_mail,
+                              hint=_tr("问题反馈、功能建议都可以发这里")))
+        l8.addWidget(make_row(_tr("版本"), QLabel("v%s" % APP_VERSION)))
+        cv.addWidget(c8)
 
         cv.addStretch(1)
         foot = QLabel(_tr("桌面歌词 v%s · 本地运行，不上传任何数据") % APP_VERSION)

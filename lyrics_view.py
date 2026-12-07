@@ -2971,7 +2971,7 @@ class _CheckBadge(QWidget):
 class _ThemeSwatchButton(QPushButton):
     """Theme pill: name + check badge（不只靠颜色表达选中）。"""
 
-    _NAMES = {"ink": "墨", "celadon": "霜白"}
+    _NAMES = {"ink": "墨", "celadon": "米白"}
     _SIDE_PAD = 5          # 内容两侧最小留白（随内容宽度增长，不裁字）
 
     def __init__(self, theme_id, tr, parent=None):

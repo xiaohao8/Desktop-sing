@@ -7,6 +7,15 @@ update.json）时一并抬升，避免更新检查指向不存在的下载。
 
 ---
 
+## [2.1.2] —— 配色定名与反馈入口（2026-12-07）
+
+- 浅色配色「霜白」名不副实（实际是暖纸底），改为「米白」：中繁「米白」、
+  英文 `Ivory`、日文「生成り」；设置页配色按钮与 i18n 词条同步。
+- 设置页新增「关于」卡片：显示版本号与反馈邮箱 `3543601929@qq.com`，
+  点邮箱直接拉起系统邮件客户端（商店版也满足「提供可联系的支持方式」）。
+
+---
+
 ## [2.1.1] —— 切页黑影 / 唤醒 / 品牌名三项修复（2026-12-07）
 
 - 修切页「黑影」：删掉 `MainPlayerWindow.navigate()` 末尾盖在 `QStackedWidget`
@@ -144,6 +153,7 @@ update.json）时一并抬升，避免更新检查指向不存在的下载。
 
 | 版本 | 日期 | 渠道与产物 |
 |---|---|---|
+| 2.1.2 | 2026-12-07 | GitHub Release `v2.1.2`：`Desktop-sing-v2.1.2-setup.exe`、`Desktop-sing-v2.1.2-portable.zip`、`SHA256SUMS.txt` |
 | 2.1.1 | 2026-12-07 | GitHub Release `v2.1.1`：`Desktop-sing-v2.1.1-setup.exe`、`Desktop-sing-v2.1.1-portable.zip`、`SHA256SUMS.txt` |
 | 2.1.0 | 2026-12-07 | GitHub Release `v2.1.0`：`Desktop-sing-v2.1.0-setup.exe`、`Desktop-sing-v2.1.0-portable.zip`、`SHA256SUMS.txt` |
 | 2.0.13 | 2026-11-26 | GitHub Release `v2.0.13`（安装版 / 免安装版） |

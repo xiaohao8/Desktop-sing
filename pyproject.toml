@@ -1,6 +1,6 @@
 [project]
 name = "desktop-lyrics"
-version = "2.1.1"
+version = "2.1.2"
 description = "桌面歌词：本地歌词展示、逐字同步与播放器联动（Windows 桌面应用）"
 readme = "README.md"
 requires-python = ">=3.9,<3.13"
