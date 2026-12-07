@@ -7,6 +7,23 @@ update.json）时一并抬升，避免更新检查指向不存在的下载。
 
 ---
 
+## [2.1.1] —— 切页黑影 / 唤醒 / 品牌名三项修复（2026-12-07）
+
+- 修切页「黑影」：删掉 `MainPlayerWindow.navigate()` 末尾盖在 `QStackedWidget`
+  上的过渡纱层（`_PageVeil` + `_animate_page` 系列）。浅色主题那层纱取的是
+  `tints.black(255)`、140ms 淡出，整块内容区会先暗 13%，正是用户看到的 0.5s
+  黑影。现在切页直接落定，不经过任何离屏/叠层渲染。
+- 修最小化后唤不起来：同版本第二次启动（点桌面/任务栏图标）不再走
+  `_request_takeover()` 重启进程，而是写 `wake.sig` 唤醒已有实例；旧实例
+  400ms 轮询消费哨兵，`showNormal` + 原生 `SW_RESTORE` + 置前（必要时
+  `AttachThreadInput`）。启动器侧先 `AllowSetForegroundWindow(-1)` 放前台权限，
+  版本不同仍回落接管，升级路径不变。
+- 界面不再出现第三方平台名：歌单页、来源标签、托盘与悬浮条右键菜单、进度校准
+  提示、欢迎页、歌词源切换 toast 全部改为「播放器 / 歌单 / 播放列表 / 播放队列」
+  等中性说法（代码内部注释与平台匹配逻辑不动）。
+
+---
+
 ## [2.1.0] —— 界面整建制重做 + 同步与鲁棒性专项（2026-12-07）
 
 > 发布口径：`2.1.0` 已随 v2.1.0 Release 一起对外（安装版 / 免安装版 /
@@ -127,6 +144,7 @@ update.json）时一并抬升，避免更新检查指向不存在的下载。
 
 | 版本 | 日期 | 渠道与产物 |
 |---|---|---|
+| 2.1.1 | 2026-12-07 | GitHub Release `v2.1.1`：`Desktop-sing-v2.1.1-setup.exe`、`Desktop-sing-v2.1.1-portable.zip`、`SHA256SUMS.txt` |
 | 2.1.0 | 2026-12-07 | GitHub Release `v2.1.0`：`Desktop-sing-v2.1.0-setup.exe`、`Desktop-sing-v2.1.0-portable.zip`、`SHA256SUMS.txt` |
 | 2.0.13 | 2026-11-26 | GitHub Release `v2.0.13`（安装版 / 免安装版） |
 | 2.0.10 | 2026-11-25 | GitHub Release `v2.0.10`（安装版 / 免安装版） |

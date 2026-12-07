@@ -425,7 +425,7 @@ def char_transform(cx: float, y: float, ch_w: float,
         tr.translate(-px, 0)
     return tr
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 
 # LRCLIB 的 User-Agent：Desktop-sing/<版本>，随 APP_VERSION 走（隐私声明里
 # 描述为「自己的名称标识 + 版本号」，改版本不用再动声明）。
@@ -549,6 +549,24 @@ SUPERVISED_ENV = "DESKTOP_LYRICS_SUPERVISED"
 SUPERVISOR_PID = os.path.join(CFG_DIR, "supervisor.pid")
 STOP_SENTINEL = os.path.join(CFG_DIR, "keepalive.off")   # 存在 = 不要保活
 RESTART_SIG = os.path.join(CFG_DIR, "restart.sig")       # 新版接管请求：旧实例见之即退
+WAKE_SIG = os.path.join(CFG_DIR, "wake.sig")             # 同版本再启动：请现有实例把主窗口叫起来
+
+
+def _request_wake() -> bool:
+    """写「唤醒窗口」哨兵。同版本第二次启动时用，避免把正在跑的实例重启掉。"""
+    try:
+        with open(WAKE_SIG, "w", encoding="utf-8") as f:
+            f.write("ver=%s\npid=%d\nts=%d" % (APP_VERSION, os.getpid(), int(time.time())))
+        return True
+    except OSError:
+        return False
+
+
+def _clear_wake() -> None:
+    try:
+        os.remove(WAKE_SIG)
+    except OSError:
+        pass
 
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
@@ -1144,6 +1162,13 @@ class LyricOverlay(QWidget):
         self._zorder_timer.timeout.connect(self._assert_zorder)
         self._zorder_timer.start(900)
 
+        # 同版本第二次启动（点任务栏/桌面图标）时，由这个轮询把主窗口叫起来，
+        # 而不是让启动器把当前实例接管重启。
+        _clear_wake()
+        self._wake_timer = QTimer(self)
+        self._wake_timer.timeout.connect(self._poll_wake)
+        self._wake_timer.start(400)
+
         # 保活：确保有守护进程盯着自己（开机自启走 --supervise 时不会重复拉起）
         # 商店版 spawn_supervisor 内部会直接返回（MSIX 不允许执行包内 exe）
         if self.keepalive:
@@ -1411,7 +1436,7 @@ class LyricOverlay(QWidget):
         act_refetch.triggered.connect(self._refresh_lyrics)
         # 校准紧挨着「重新获取歌词」：用户遇到进度不对时，第一反应就是点这里，
         # 不该再翻「歌词偏移」二级菜单。只读一次 QQ 音乐窗口，不常驻、不轮询。
-        act_calib = QAction(make_menu_icon("refresh"), _tr("从 QQ 音乐校准进度"), menu)
+        act_calib = QAction(make_menu_icon("refresh"), _tr("按播放器界面校准进度"), menu)
         act_calib.triggered.connect(lambda *_: self._calibrate_from_qq())
         # 疑似错配时的补救入口：只认当前歌手这一版，宁可没歌词也不给同名歌的词
         act_refetch_strict = QAction(make_menu_icon("refresh"),
@@ -2440,6 +2465,59 @@ class LyricOverlay(QWidget):
             log("player window open failed:\n" + traceback.format_exc())
             self._notify(_tr("桌面歌词"), _tr("播放器窗口打开失败，详情见日志"),
                                   QSystemTrayIcon.Warning, 3000)
+
+    def _poll_wake(self):
+        """同版本再次启动 → 把主窗口叫到前台，而不是重启进程。"""
+        try:
+            if not os.path.exists(WAKE_SIG):
+                return
+            with open(WAKE_SIG, encoding="utf-8") as f:
+                head = f.readline().strip()
+        except OSError:
+            return
+        ver = head.split("=", 1)[1] if "=" in head else ""
+        if ver and ver != APP_VERSION:
+            # 不同版本：留给新实例走「接管」流程，这里不动
+            return
+        _clear_wake()
+        log("收到窗口唤醒请求（v%s），恢复主窗口" % (ver or "?"))
+        self._wake_player_window()
+
+    def _wake_player_window(self):
+        player = getattr(self, "main_player", None)
+        if player is None:
+            self._open_player()
+            player = getattr(self, "main_player", None)
+        if player is None:
+            return
+        try:
+            if player.isMinimized():
+                player.showNormal()
+            else:
+                player.show()
+            player.raise_()
+            player.activateWindow()
+            # Qt 认为已显示、原生窗口却还最小化/隐藏时补一次（层叠窗口实测会这样）
+            hwnd = int(player.winId())
+            user32 = ctypes.windll.user32
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9)      # SW_RESTORE
+            if not user32.IsWindowVisible(hwnd):
+                user32.ShowWindow(hwnd, 5)      # SW_SHOW
+            # Qt 的 activateWindow 常被 Windows 前台锁挡掉：补一次原生置前
+            if user32.GetForegroundWindow() != hwnd:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+            if user32.GetForegroundWindow() != hwnd:
+                fg = user32.GetForegroundWindow()
+                tid_fg = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+                tid_me = ctypes.windll.kernel32.GetCurrentThreadId()
+                if tid_fg and tid_fg != tid_me:
+                    user32.AttachThreadInput(tid_me, tid_fg, True)
+                    user32.SetForegroundWindow(hwnd)
+                    user32.AttachThreadInput(tid_me, tid_fg, False)
+        except Exception:
+            log("窗口唤醒失败:\n" + traceback.format_exc())
 
     def _on_player_closed(self):
         """Closing the player returns to the desktop lyric bar.
@@ -5223,7 +5301,7 @@ class LyricOverlay(QWidget):
         a_next.triggered.connect(lambda: self.media_command("next"))
         a_refetch = menu.addAction(make_menu_icon("refresh"), _tr("重新获取歌词"))
         a_refetch.triggered.connect(self._refresh_lyrics)
-        a_calib = menu.addAction(make_menu_icon("refresh"), _tr("从 QQ 音乐校准进度"))
+        a_calib = menu.addAction(make_menu_icon("refresh"), _tr("按播放器界面校准进度"))
         a_calib.triggered.connect(lambda *_: self._calibrate_from_qq())
         # 换源要排在校准项之后：菜单顺序有回归测试钉着（校准必须紧跟重新获取）
         a_cycle = menu.addAction(
@@ -5347,13 +5425,13 @@ class LyricOverlay(QWidget):
             who = (self.song or {}).get("source") or _tr("其它播放器")
             log("QQ 进度校准跳过：当前源是 %r，不是 QQ 音乐" % src)
             self._notify(_tr("桌面歌词"),
-                         _tr("当前播的是 %s，不需要用 QQ 音乐校准") % who,
+                         _tr("当前播的是 %s，不需要按播放器校准") % who,
                          QSystemTrayIcon.Information, 2600)
             return
         self._probe_busy = True
         self._probe_started = time.monotonic()
         self._notify(_tr("桌面歌词"),
-                              _tr("正在读取 QQ 音乐进度…"),
+                              _tr("正在读取播放器进度…"),
                               QSystemTrayIcon.Information, 1500)
         expected = ((self.song or {}).get("title") or "",
                     (self.song or {}).get("artist") or "")
@@ -5475,17 +5553,17 @@ class LyricOverlay(QWidget):
         if not isinstance(res, dict) or not res.get("ok"):
             reason = (res or {}).get("reason") if isinstance(res, dict) else ""
             msg = {
-                "no-window": _tr("没有找到 QQ 音乐窗口（可能已收进托盘）"),
-                "timeout": _tr("读取 QQ 音乐超时，请稍后再试"),
-                "ambiguous": _tr("QQ 音乐进度暂时无法确定（暂停或页面在动）"),
-                "few-times": _tr("QQ 音乐界面没有显示进度时间"),
+                "no-window": _tr("没有找到播放器窗口（可能已收进托盘）"),
+                "timeout": _tr("读取播放器超时，请稍后再试"),
+                "ambiguous": _tr("播放器进度暂时无法确定（暂停或页面在动）"),
+                "few-times": _tr("播放器界面没有显示进度时间"),
                 "no-duration": _tr("当前歌曲总时长未知，暂时无法用进度条校准"),
-                "capture": _tr("QQ 音乐窗口最小化或无法截取，请展开窗口后重试"),
-                "no-bar": _tr("没有找到 QQ 音乐进度条，请切换到播放页后重试"),
-                "bar-unreadable": _tr("QQ 音乐进度条暂时无法识别，请重试"),
-                "bar-stalled": _tr("QQ 音乐进度条没有移动，请确认正在播放"),
-                "com-init": _tr("系统组件不可用，无法读取 QQ 音乐"),
-                "uia-create": _tr("系统组件不可用，无法读取 QQ 音乐"),
+                "capture": _tr("播放器窗口最小化或无法截取，请展开窗口后重试"),
+                "no-bar": _tr("没有找到播放器进度条，请切换到播放页后重试"),
+                "bar-unreadable": _tr("播放器进度条暂时无法识别，请重试"),
+                "bar-stalled": _tr("播放器进度条没有移动，请确认正在播放"),
+                "com-init": _tr("系统组件不可用，无法读取播放器进度"),
+                "uia-create": _tr("系统组件不可用，无法读取播放器进度"),
                 "busy": _tr("上一次读取尚未结束，请稍后再试"),
             }.get(reason, _tr("读取失败，请稍后再试"))
             log("QQ 进度校准未完成：reason=%s" % reason)
@@ -5508,7 +5586,7 @@ class LyricOverlay(QWidget):
             log("QQ 进度校准作废：总时长不符（QQ %.1fs vs SMTC %.1fs）"
                 % (qq_dur, self.duration))
             self._notify(_tr("桌面歌词"),
-                                  _tr("QQ 音乐的歌曲与当前歌词不一致，未校准"),
+                                  _tr("播放器的歌曲与当前歌词不一致，未校准"),
                                   QSystemTrayIcon.Information, 2600)
             return
         # 探针结果里的 at 是采样时的单调时钟：补上回到主线程这段延迟
@@ -5528,8 +5606,8 @@ class LyricOverlay(QWidget):
                             cur: float, diff: float) -> QMessageBox:
         """构造（但不弹出）校准确认框：可测、可截图，逻辑与样式分离。"""
         box = build_message_box(
-            self, _tr("从 QQ 音乐校准进度"),
-            _tr("QQ 音乐进度：%s") % self._fmt_time(qq_pos),
+            self, _tr("按播放器界面校准进度"),
+            _tr("播放器进度：%s") % self._fmt_time(qq_pos),
             accent=self.accent1)
         # ⚠️ 全部说明必须一次性写进 informativeText：build_message_box 之后
         # 再 setInformativeText 会把前面传进去的内容整体覆盖掉（实测确认框
@@ -5540,7 +5618,7 @@ class LyricOverlay(QWidget):
         detail += "\n" + (
             _tr("校准只调整歌词时间基准，不会操作 QQ 音乐。\n总时长：%s")
             % self._fmt_time(qq_dur) if qq_dur > 0 else
-            _tr("校准只调整歌词时间基准，不会操作 QQ 音乐。"))
+            _tr("校准只调整歌词时间基准，不会操作播放器。"))
         box.setInformativeText(detail)
         box.setStandardButtons(QMessageBox.Ok | QMessageBox.Cancel)
         box.button(QMessageBox.Ok).setText(_tr("校准"))

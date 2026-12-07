@@ -3751,7 +3751,7 @@ class PlaylistRowButton(QPushButton):
 
     def _status_text(self):
         if self.track.get("source") == "qqqueue":
-            return self._tr("跟随 QQ 音乐")
+            return self._tr("跟随播放器")
         if self._has_lyrics():
             return "✓ " + self._tr("歌词已就绪")
         return self._tr("未找到歌词")
@@ -3916,7 +3916,7 @@ class PlaylistPage(QWidget):
 
         self.title = QLabel(tr("歌单"))
         self.title.setObjectName("playlistPageTitle")
-        self.subtitle = QLabel(tr("导入歌单或读取 QQ 音乐列表；用上一首 / 下一首切歌。"))
+        self.subtitle = QLabel(tr("导入歌单或读取播放列表；用上一首 / 下一首切歌。"))
         self.subtitle.setObjectName("playlistSubtitle")
         root.addWidget(self.title)
         root.addWidget(self.subtitle)
@@ -3962,7 +3962,7 @@ class PlaylistPage(QWidget):
         queue_row = QHBoxLayout()
         queue_row.setSpacing(8)
         self.queue_btn = ui_glass.GlassButton(
-            tr("读取 QQ 音乐列表"), variant=ui_glass.GLASS)
+            tr("读取播放列表"), variant=ui_glass.GLASS)
         self.queue_btn.setObjectName("ghost")
         self.queue_btn.setFixedHeight(34)
         self.queue_btn.clicked.connect(self.queue_requested.emit)
@@ -4086,8 +4086,8 @@ class PlaylistPage(QWidget):
     def set_queue_loading(self, loading: bool):
         self.queue_btn.setEnabled(not loading)
         self.queue_btn.setText(
-            self._tr("正在读取 QQ 音乐列表…") if loading
-            else self._tr("读取 QQ 音乐列表"))
+            self._tr("正在读取播放列表…") if loading
+            else self._tr("读取播放列表"))
 
     def set_theme(self, theme):
         self._theme = theme
@@ -4262,7 +4262,7 @@ class PlaylistPage(QWidget):
         host = parsed.hostname or ""
         if _playlist_is_platform_url(host) and not _playlist_platform_kind(host):
             self.set_error(self._tr(
-                "这个平台链接暂不支持，目前支持 QQ 音乐 / 网易云 / 酷狗 / 酷我 / 咪咕 的公开歌单；其他平台请导出 M3U/M3U8。"))
+                "这个平台链接暂不支持，请导出为 M3U/M3U8 后再导入。"))
             return
         self._cancelled = False
         self._fetch_generation += 1
@@ -4325,42 +4325,6 @@ class PlaylistPage(QWidget):
 
 
 HistoryPage = PlaylistPage
-
-
-class _PageVeil(QWidget):
-    """页面切换时盖在内容区上的一层纯色纱（只画颜色，不拦鼠标）。
-
-    比整页透明度动画便宜得多：它不改变页面的渲染路径，所以文字不会发虚，
-    也不会留下上一页的残影。
-    """
-
-    def __init__(self, parent=None, color=None):
-        super().__init__(parent)
-        self._color = QColor(color) if color is not None else tints.white(255)
-        self._level = 0.0
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WA_NoSystemBackground, True)
-        self.setFocusPolicy(Qt.NoFocus)
-
-    def set_color(self, color):
-        self._color = QColor(color)
-        self.update()
-
-    def set_level(self, level):
-        self._level = max(0.0, min(1.0, float(level)))
-        self.update()
-
-    def level(self) -> float:
-        return self._level
-
-    def paintEvent(self, _e):
-        if self._level <= 0.01:
-            return
-        col = QColor(self._color)
-        col.setAlpha(int(255 * self._level))
-        p = QPainter(self)
-        p.fillRect(self.rect(), col)
-        p.end()
 
 
 class MainPlayerWindow(QWidget):
@@ -4597,96 +4561,6 @@ class MainPlayerWindow(QWidget):
         elif key == "settings":
             self.stack.setCurrentWidget(self.settings_page)
             self.titlebar.page_label.setText(self._tr("桌面歌词设置"))
-        self._animate_page(self.stack.currentWidget())
-
-    def _animate_page(self, page):
-        """页面切换：内容区盖一层主题底色纱，140ms 淡出。
-
-        早先用整页 QGraphicsOpacityEffect 做 180ms 淡入：那会把页面渲染到离屏表面，
-        文字发虚，切歌单时上一页的舞台还会幽灵一样叠在新页面上。改成在 stack 上盖
-        一层纯色纱——不经过离屏渲染，没有残影，切换仍是「一次性落定」而不是硬切。
-        """
-        if page is None:
-            return
-        old = getattr(page, "_page_anim", None)
-        if old is not None:
-            try:
-                old.stop()
-            except RuntimeError:
-                pass
-            page._page_anim = None
-        if page.graphicsEffect() is not None:
-            page.setGraphicsEffect(None)
-
-        veil = self._page_veil()
-        if veil is None:
-            return
-        duration = self._page_fade_ms()
-        veil.setGeometry(self.stack.rect())
-        veil.set_color(self._page_veil_color())
-        veil.raise_()
-        self._veil_anim.stop()
-        if duration <= 0:
-            veil.hide()
-            return
-        veil.set_level(0.13)
-        veil.show()
-        self._veil_anim.setDuration(duration)
-        self._veil_anim.setStartValue(0.13)
-        self._veil_anim.setEndValue(0.0)
-        self._veil_anim.start()
-
-    def _page_fade_ms(self) -> int:
-        manager = getattr(self, "_theme_manager", None)
-        if manager is not None:
-            try:
-                if manager.reduce_motion():
-                    return 0
-            except (RuntimeError, AttributeError):
-                pass
-        return 140
-
-    def _page_veil_color(self):
-        theme = None
-        manager = getattr(self, "_theme_manager", None)
-        if manager is not None:
-            try:
-                theme = manager.current()
-            except (RuntimeError, AttributeError):
-                theme = None
-        appearance = str(getattr(theme, "appearance", "dark") or "dark")
-        # 纱取页面底色的「反向」：深色页盖白、浅色页盖黑。同色纱盖在同色页面上
-        # 完全看不见（实测切换过渡 0% 变化），反向的薄纱才读得出「落定」。
-        return tints.white(255) if appearance == "dark" else tints.black(255)
-
-    def _page_veil(self):
-        veil = getattr(self, "_veil", None)
-        if veil is not None:
-            try:
-                veil.isVisible()
-                return veil
-            except RuntimeError:
-                self._veil = None
-        veil = _PageVeil(self.stack, tints.STAGE_BASE)
-        anim = QVariantAnimation(self)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.valueChanged.connect(lambda v: veil.set_level(float(v)))
-        anim.finished.connect(veil.hide)
-        self._veil = veil
-        self._veil_anim = anim
-        veil.hide()
-        return veil
-
-    def _finish_page_anim(self, page):
-        """Drop the opacity effect once the fade ends.
-
-        Keeping an opacity effect attached at 1.0 forces Qt to render the
-        page through an offscreen surface, which blurs text and can leave
-        stale child-widget ghosts in grabs.
-        """
-        page._page_anim = None
-        if page.graphicsEffect() is not None:
-            page.setGraphicsEffect(None)
 
     def open_report(self):
         try:
@@ -4789,7 +4663,7 @@ class MainPlayerWindow(QWidget):
         res = res or {}
         if not res.get("ok"):
             self.playlist.show_notice(
-                self._tr("请先打开 QQ 音乐「播放队列」"), error=True)
+                self._tr("请先打开播放器的「播放队列」"), error=True)
             return
         rows = res.get("rows") or []
         tracks = [{"title": row["title"], "artist": row.get("artist") or "",

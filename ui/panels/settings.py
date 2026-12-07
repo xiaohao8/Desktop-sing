@@ -254,7 +254,7 @@ class SettingsPanel(QWidget):
         self.b_calib = QPushButton(_tr("校准进度"))
         self.b_calib.setObjectName("ghost")
         self.b_calib.setCursor(Qt.PointingHandCursor)
-        self.b_calib.setToolTip(_tr("从 QQ 音乐校准进度"))
+        self.b_calib.setToolTip(_tr("按播放器界面校准进度"))
         for b, tip, obj, ic, sz in ((self.b_prev, _tr("上一首"), "ctl", "prev", 19),
                                     (self.b_toggle, _tr("播放 / 暂停"), "ctlplay", "play", 30),
                                     (self.b_next, _tr("下一首"), "ctl", "next", 19),

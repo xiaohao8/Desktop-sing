@@ -10,7 +10,7 @@ import os
 import tempfile
 
 ORDER = ("qq", "netease", "kugou", "lrclib")
-LABEL = {"qq": "QQ 音乐", "netease": "网易云", "kugou": "酷狗",
+LABEL = {"qq": "歌词源 A", "netease": "歌词源 B", "kugou": "歌词源 C",
          "lrclib": "LRCLIB"}
 
 

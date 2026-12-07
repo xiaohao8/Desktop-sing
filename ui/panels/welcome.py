@@ -119,7 +119,7 @@ class WelcomeDialog(QDialog):
              "A normal launch opens the player window: navigation on the left, lyric "
              "stage on the right. The desktop lyric bar stays available as mini mode."),
             ("播放任意歌曲 · Play any song",
-             "用接入 Windows 系统媒体控制的播放器放歌（系统「媒体播放器」、QQ 音乐、网易云音乐等），歌词会自动出现；获取歌词需要联网。",
+             "用接入 Windows 系统媒体控制的播放器放歌（系统「媒体播放器」等），歌词会自动出现；获取歌词需要联网。",
              "Play a song in any player that supports Windows system media controls "
              "(SMTC). Lyrics appear automatically; internet is required to fetch them."),
             ("按需调整 · Make it yours",

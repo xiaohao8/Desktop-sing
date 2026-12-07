@@ -2290,9 +2290,9 @@ def qq_calib_menu_entries():
                 out.append(a.text())
         return out
     tray = texts(ov.tray.contextMenu())
-    assert any("从 QQ 音乐校准进度" in t for t in tray), tray
+    assert any("按播放器界面校准进度" in t for t in tray), tray
     ctx = texts(ov._build_context_menu())
-    assert any("从 QQ 音乐校准进度" in t for t in ctx), ctx
+    assert any("按播放器界面校准进度" in t for t in ctx), ctx
     # 面板头部也要紧挨「重新获取歌词」给一个入口
     p = _settings_panel(ov)
     assert p is not None and hasattr(p, "b_calib"), "设置面板缺少校准按钮"
@@ -2305,7 +2305,7 @@ def qq_calib_menu_entries():
     def assert_adjacent(menu, label):
         acts = top_actions(menu)
         ref = next(i for i, a in enumerate(acts) if a.text() == "重新获取歌词")
-        cal = next(i for i, a in enumerate(acts) if "从 QQ 音乐校准进度" in a.text())
+        cal = next(i for i, a in enumerate(acts) if "按播放器界面校准进度" in a.text())
         assert cal == ref + 1, "%s 里校准项没有紧挨重新获取：%s" % (
             label, [a.text() for a in acts])
 
@@ -2359,7 +2359,7 @@ def qq_calib_action_wiring():
             for a in menu.actions():
                 if a.menu() is not None and depth < 4:
                     out.extend(collect(a.menu(), depth + 1))
-                elif "从 QQ 音乐校准进度" in a.text():
+                elif "按播放器界面校准进度" in a.text():
                     out.append(a)
             return out
         ov._build_tray()

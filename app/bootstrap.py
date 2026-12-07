@@ -68,6 +68,24 @@ def run(argv=None) -> int:
     probe = runtime._instance_alive()
     if probe:
         runtime._close_handle(probe)
+        # 同版本再启动（点桌面/任务栏图标）：先请现有实例把主窗口叫起来。
+        # 旧实例 400ms 轮询 WAKE_SIG，读到同版本就删掉哨兵并显示窗口。
+        try:
+            # 新进程是用户刚点起来的、有前台权限：把「可设前台」放给旧实例，
+            # 否则旧实例 raise_/SetForegroundWindow 会被前台锁挡掉，窗口弹在别人后面。
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)
+        except Exception:
+            pass
+        if runtime._request_wake():
+            import time
+
+            deadline = time.time() + 1.6
+            while time.time() < deadline and os.path.exists(runtime.WAKE_SIG):
+                time.sleep(0.05)
+            if not os.path.exists(runtime.WAKE_SIG):
+                runtime.log("已有同版本实例在运行，已唤醒它的主窗口，本次启动退出")
+                return 0
+        runtime._clear_wake()
         if runtime._request_takeover():
             runtime.log("旧实例已让位，v%s 接管启动" % runtime.APP_VERSION)
         else:
