@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QGuiApplication
 
 
 APPEARANCES = ("system", "dark", "light")
-RELEASED_THEME_IDS = ("ink", "celadon", "amber")
+RELEASED_THEME_IDS = ("ink", "celadon", "amber", "aurora")
 EXPERIMENTAL_THEME_IDS = ()
 
 
@@ -121,6 +121,20 @@ def _theme(
     control_handle_fill: str | None = None,
     control_handle_outline: str | None = None,
     control_handle_focus: str | None = None,
+    *,
+    r_control: int = 8,
+    r_row: int = 10,
+    r_card: int = 14,
+    r_window: int = 18,
+    s1: int = 4,
+    s2: int = 8,
+    s3: int = 12,
+    s4: int = 18,
+    s5: int = 24,
+    s6: int = 32,
+    m_fast: int = 120,
+    m_base: int = 180,
+    m_slow: int = 240,
 ) -> Theme:
     return Theme(
         id=theme_id,
@@ -171,12 +185,11 @@ def _theme(
                          else "rgba(255,255,255,.95)"),
         glass_shadow=("rgba(0,0,0,.30)" if appearance == "dark"
                       else "rgba(20,20,24,.10)"),
-        # 标题走衬线（与 LyricDeck 编辑器语气一致）：歌词/大标题用宋体，
-        # 正文与控件仍用无衬线，避免整屏「报纸化」。
-        font_display='"Noto Serif SC", "Source Han Serif SC", "Songti SC", '
-                     '"SimSun", serif',
-        font_text='"Noto Sans SC", "DingTalk JinBuTi", "Alibaba PuHuiTi 3.0", sans-serif',
-        font_cjk='"Noto Sans SC", "DingTalk JinBuTi", "Alibaba PuHuiTi 3.0", sans-serif',
+        # 标题与正文统一走白名单无衬线字体（Noto Sans SC / 钉钉进步体）：
+        # 不再依赖 Songti SC / SimSun 等系统衬线，满足商店字体合规与视觉一致性。
+        font_display='"Noto Sans SC", "DingTalk JinBuTi", sans-serif',
+        font_text='"Noto Sans SC", "DingTalk JinBuTi", sans-serif',
+        font_cjk='"Noto Sans SC", "DingTalk JinBuTi", sans-serif',
         fs_display=34,
         fs_title=22,
         fs_heading=17,
@@ -185,21 +198,22 @@ def _theme(
         fs_caption=12,
         fs_eyebrow=12,
         lh_body=21,
-        s1=4,
-        s2=8,
-        s3=12,
-        s4=18,
-        s5=24,
-        s6=32,
+        s1=s1,
+        s2=s2,
+        s3=s3,
+        s4=s4,
+        s5=s5,
+        s6=s6,
         # 圆角体系（设计系统 v3）：小而克制——控件 8、行 10、卡片 14。
         # 过大的圆角（14/12/18）叠上粗描边会显得像玩具，收小后才读得出「精确」。
-        r_control=8,
-        r_row=10,
-        r_card=14,
-        r_window=18,
-        m_fast=120,
-        m_base=180,
-        m_slow=240,
+        # aurora 主题通过关键字参数覆盖为 10/14/20/22。
+        r_control=r_control,
+        r_row=r_row,
+        r_card=r_card,
+        r_window=r_window,
+        m_fast=m_fast,
+        m_base=m_base,
+        m_slow=m_slow,
         easing="cubic-bezier(0.2,0,0,1)",
     )
 
@@ -244,14 +258,14 @@ THEMES: dict[str, dict[str, Theme]] = {
         ),
         "light": _theme(
             "celadon", "米白", "light",
-            "#F5F3EE", "#F1EEE7", "#FFFFFF", "#EAE7DF", "#F1EEE7",
-            "#17161A", "#55535E", "#5E5C67", "#9B99A3",
-            "rgba(23,22,26,.10)", "rgba(23,22,26,.18)", "rgba(23,22,26,.08)",
-            "#8A5A18", "#6F4913", "#95601B", "#6F4913", "#FFFAF0",
-            "rgba(138,90,24,.10)", "#1B6B43", "rgba(27,107,67,.12)",
-            "#8A5200", "rgba(138,82,0,.12)", "#B42318", "rgba(180,35,24,.10)",
-            "#8A5A18", "rgba(138,90,24,.16)", "rgba(40,36,26,.16)",
-            "rgba(23,22,26,.16)", "rgba(23,22,26,.16)",
+            "#F1ECE1", "#F8F3E9", "#FFFDF8", "#E4DCCD", "#F3EDE1",
+            "#14130F", "#4C483F", "#665F53", "#9C9486",
+            "rgba(20,19,15,.13)", "rgba(20,19,15,.22)", "rgba(20,19,15,.10)",
+            "#8C3F1D", "#6F2F13", "#A34C28", "#6F2F13", "#FFF8EF",
+            "rgba(140,63,29,.12)", "#176349", "rgba(23,99,73,.14)",
+            "#7A4A00", "rgba(122,74,0,.14)", "#B3261E", "rgba(179,38,30,.12)",
+            "#8C3F1D", "rgba(140,63,29,.18)", "rgba(20,19,15,.10)",
+            "rgba(20,19,15,.18)", "rgba(20,19,15,.18)",
         ),
     },
     "amber": {
@@ -278,8 +292,87 @@ THEMES: dict[str, dict[str, Theme]] = {
             "rgba(29,26,21,.16)", "rgba(29,26,21,.16)",
         ),
     },
+    # 2026-12-10 移动端参考视觉：深黑基底 + 亮绿强调（aurora/青芒）。
+    # 圆角按参考截图放大（卡片 20 / 行 14 / 控件 10 / 窗口 22）。
+    "aurora": {
+        "dark": _theme(
+            "aurora", "青芒", "dark",
+            "#121212", "#1A1A1A", "#202020", "#0E0E0E", "#262626",
+            "#F5F5F7", "#A0A0A8", "#8E8E97", "#5E5E66",
+            "rgba(255,255,255,.08)", "rgba(255,255,255,.16)", "rgba(255,255,255,.07)",
+            "#00FFC2", "#00FFC2", "#33FFD0", "#00D9A6", "#062018",
+            "rgba(0,255,194,.14)", "#6FBF8B", "rgba(111,191,139,.16)",
+            "#E3B15C", "rgba(227,177,92,.16)", "#E5645C", "rgba(229,100,92,.16)",
+            "#00FFC2", "rgba(0,255,194,.22)", "rgba(0,0,0,.48)",
+            "rgba(255,255,255,.20)", "rgba(255,255,255,.16)",
+            r_control=10, r_row=14, r_card=20, r_window=22,
+            s1=4, s2=8, s3=12, s4=16, s5=24, s6=32,
+            m_fast=120, m_base=180, m_slow=240,
+        ),
+        "light": _theme(
+            "aurora", "青芒", "light",
+            "#F2F4F3", "#FFFFFF", "#FFFFFF", "#ECEEED", "#EAECEB",
+            "#101114", "#33363D", "#646A74", "#9A9AA2",
+            "rgba(12,14,18,.10)", "rgba(12,14,18,.18)", "rgba(12,14,18,.08)",
+            "#00C79A", "#007A5C", "#00B78D", "#00A57F", "#062018",
+            "rgba(0,199,154,.12)", "#176349", "rgba(23,99,73,.14)",
+            "#8A5200", "rgba(138,82,0,.14)", "#B3261E", "rgba(179,38,30,.12)",
+            "#007A5C", "rgba(0,199,154,.18)", "rgba(27,26,24,.10)",
+            "rgba(27,26,24,.16)", "rgba(27,26,24,.16)",
+            control_handle_outline="#F5F5F7",
+            r_control=10, r_row=14, r_card=20, r_window=22,
+            s1=4, s2=8, s3=12, s4=16, s5=24, s6=32,
+            m_fast=120, m_base=180, m_slow=240,
+        ),
+    },
 }
 
+
+# ---- primitive 色表（历史常量的唯一来源，组件不再各自写死） ----
+PRIMITIVES = {
+    "ui_card_top": "#1d222c",
+    "ui_card_body": "#1d222c",
+    "ui_card_bot": "#1d222c",
+    "ui_ctrl_top": "#2b313e",
+    "ui_ctrl_bot": "#2b313e",
+    "ui_edge_hi": "rgba(255,255,255,46)",
+    "ui_edge_lo": "rgba(0,0,0,96)",
+    "ui_edge_mid": "rgba(255,255,255,24)",
+    "ui_groove": "#070910",
+    "view_ink": "#1c2026",
+    "view_ink_soft": "#6e716f",
+    "view_paper": "#faf8f3",
+    "view_paper_deep": "#f2ede4",
+    "view_vermilion": "#C2410C",
+    "view_stage": "#080a0f",
+    "view_stage_soft": "#151820",
+    "view_text_fallback": "#888888",
+    "view_icon_muted": "#b9c0cd",
+    "view_text_dark": "#4F4B44",
+    "view_accent_warm": "#ff7a4d",
+    "view_stage_bg": "#14171e",
+    "view_placeholder_top": "#2c3038",
+    "view_placeholder_bottom": "#171a20",
+    "view_white": "#ffffff",
+    "view_accent_text_fallback": "#A93618",
+    "view_dot_ring": "#fffaf3",
+    "view_spark_line": "#8A8A8F",
+    "view_spark_ink": "#625D55",
+    "view_stage_text": "#F3F0E9",
+    "view_stage_muted": "#A6A6AB",
+    "view_stage_secondary": "#B0ADA5",
+    "default_accent1": "#7dd3fc",
+    "default_accent2": "#c4b5fd",
+    "spotify_green": "#1DB954",
+    "swatch_check_ring": "#f2f6fc",
+    "menu_bg": "#15181f",
+    "menu_text": "#dfe4ee",
+    "menu_on_accent": "#10131a",
+    "menu_disabled": "#6f7787",
+    "draw_icon_muted": "#9aa3b5",
+    "draw_icon_white": "#ffffff",
+    "msgbox_hint": "#98a0b2",
+}
 
 # ---- UI 圆角令牌（v3 设计系统）：卡片/控件/预览共用一套小圆角 ----
 UI_R_CARD = 14                 # 卡片圆角
@@ -288,50 +381,50 @@ UI_R_ICONBTN = 8               # 图标按钮（头部控制键）圆角
 UI_R_PREVIEW = 12              # 屏保缩略图圆角
 # 兼容旧调用点的颜色令牌：v3 起「光从上方来」的渐变/受光带不再使用，
 # 这些值只作为回退色保留（卡片主体 = 抬起面，凹槽 = 下沉面）。
-UI_CARD_TOP = "#1d222c"
-UI_CARD_BODY = "#1d222c"
-UI_CARD_BOT = "#1d222c"
-UI_CTRL_TOP = "#2b313e"
-UI_CTRL_BOT = "#2b313e"
-UI_EDGE_HI = "rgba(255,255,255,46)"
-UI_EDGE_LO = "rgba(0,0,0,96)"
-UI_EDGE_MID = "rgba(255,255,255,24)"
-UI_GROOVE = "#070910"
+UI_CARD_TOP = PRIMITIVES["ui_card_top"]
+UI_CARD_BODY = PRIMITIVES["ui_card_body"]
+UI_CARD_BOT = PRIMITIVES["ui_card_bot"]
+UI_CTRL_TOP = PRIMITIVES["ui_ctrl_top"]
+UI_CTRL_BOT = PRIMITIVES["ui_ctrl_bot"]
+UI_EDGE_HI = PRIMITIVES["ui_edge_hi"]
+UI_EDGE_LO = PRIMITIVES["ui_edge_lo"]
+UI_EDGE_MID = PRIMITIVES["ui_edge_mid"]
+UI_GROOVE = PRIMITIVES["ui_groove"]
 
 # 舞台/视图遗留固定色（历史上直接写在各视图里，现收口到主题模块）
-VIEW_INK = "#1c2026"
-VIEW_INK_SOFT = "#6e716f"
-VIEW_PAPER = "#faf8f3"
-VIEW_PAPER_DEEP = "#f2ede4"
-VIEW_VERMILION = "#C2410C"
-VIEW_STAGE = "#080a0f"
-VIEW_STAGE_SOFT = "#151820"
-VIEW_TEXT_FALLBACK = "#888888"
-VIEW_ICON_MUTED = "#b9c0cd"
-VIEW_TEXT_DARK = "#4F4B44"
-VIEW_ACCENT_WARM = "#ff7a4d"
-VIEW_STAGE_BG = "#14171e"
-VIEW_PLACEHOLDER_TOP = "#2c3038"
-VIEW_PLACEHOLDER_BOTTOM = "#171a20"
-VIEW_WHITE = "#ffffff"
-VIEW_ACCENT_TEXT_FALLBACK = "#A93618"
-VIEW_DOT_RING = "#fffaf3"
-VIEW_SPARK_LINE = "#8A8A8F"
-VIEW_SPARK_INK = "#625D55"
-VIEW_STAGE_TEXT = "#F3F0E9"
-VIEW_STAGE_MUTED = "#A6A6AB"
-VIEW_STAGE_SECONDARY = "#B0ADA5"
-DEFAULT_ACCENT1 = "#7dd3fc"
-DEFAULT_ACCENT2 = "#c4b5fd"
-SPOTIFY_GREEN = "#1DB954"
-SWATCH_CHECK_RING = "#f2f6fc"
-MENU_BG = "#15181f"
-MENU_TEXT = "#dfe4ee"
-MENU_ON_ACCENT = "#10131a"
-MENU_DISABLED = "#6f7787"
-DRAW_ICON_MUTED = "#9aa3b5"
-DRAW_ICON_WHITE = "#ffffff"
-MSGBOX_HINT = "#98a0b2"
+VIEW_INK = PRIMITIVES["view_ink"]
+VIEW_INK_SOFT = PRIMITIVES["view_ink_soft"]
+VIEW_PAPER = PRIMITIVES["view_paper"]
+VIEW_PAPER_DEEP = PRIMITIVES["view_paper_deep"]
+VIEW_VERMILION = PRIMITIVES["view_vermilion"]
+VIEW_STAGE = PRIMITIVES["view_stage"]
+VIEW_STAGE_SOFT = PRIMITIVES["view_stage_soft"]
+VIEW_TEXT_FALLBACK = PRIMITIVES["view_text_fallback"]
+VIEW_ICON_MUTED = PRIMITIVES["view_icon_muted"]
+VIEW_TEXT_DARK = PRIMITIVES["view_text_dark"]
+VIEW_ACCENT_WARM = PRIMITIVES["view_accent_warm"]
+VIEW_STAGE_BG = PRIMITIVES["view_stage_bg"]
+VIEW_PLACEHOLDER_TOP = PRIMITIVES["view_placeholder_top"]
+VIEW_PLACEHOLDER_BOTTOM = PRIMITIVES["view_placeholder_bottom"]
+VIEW_WHITE = PRIMITIVES["view_white"]
+VIEW_ACCENT_TEXT_FALLBACK = PRIMITIVES["view_accent_text_fallback"]
+VIEW_DOT_RING = PRIMITIVES["view_dot_ring"]
+VIEW_SPARK_LINE = PRIMITIVES["view_spark_line"]
+VIEW_SPARK_INK = PRIMITIVES["view_spark_ink"]
+VIEW_STAGE_TEXT = PRIMITIVES["view_stage_text"]
+VIEW_STAGE_MUTED = PRIMITIVES["view_stage_muted"]
+VIEW_STAGE_SECONDARY = PRIMITIVES["view_stage_secondary"]
+DEFAULT_ACCENT1 = PRIMITIVES["default_accent1"]
+DEFAULT_ACCENT2 = PRIMITIVES["default_accent2"]
+SPOTIFY_GREEN = PRIMITIVES["spotify_green"]
+SWATCH_CHECK_RING = PRIMITIVES["swatch_check_ring"]
+MENU_BG = PRIMITIVES["menu_bg"]
+MENU_TEXT = PRIMITIVES["menu_text"]
+MENU_ON_ACCENT = PRIMITIVES["menu_on_accent"]
+MENU_DISABLED = PRIMITIVES["menu_disabled"]
+DRAW_ICON_MUTED = PRIMITIVES["draw_icon_muted"]
+DRAW_ICON_WHITE = PRIMITIVES["draw_icon_white"]
+MSGBOX_HINT = PRIMITIVES["msgbox_hint"]
 
 # 悬浮条固定配色主题（封面取色之外的固定色板）
 OVERLAY_COLOR_THEMES = (
@@ -385,8 +478,10 @@ class ThemeManager(QObject):
             raise ValueError(f"unknown appearance: {appearance}")
         self._theme_id = theme_id
         self._appearance = appearance
-        self._reduce_motion = reduce_motion
+        # 动效永远开启：reduce_motion 参数仅为旧调用点兼容，保存后不再参与判定。
+        self._reduce_motion = False
         self._current = self._resolve()
+        self._last_good = self._current
         self._connect_system_appearance()
 
     def _validate_theme_id(self, theme_id: str) -> None:
@@ -438,19 +533,15 @@ class ThemeManager(QObject):
         return self._current
 
     def reduce_motion(self) -> bool:
-        if self._reduce_motion is not None:
-            return self._reduce_motion
-        return not system_animations_enabled()
+        """动效永远开启：保留签名仅为兼容旧调用点，恒返回 False。"""
+        return False
 
     def set_reduce_motion(self, enabled: bool | None) -> None:
-        if enabled == self._reduce_motion:
-            return
-        self._reduce_motion = enabled
-        self.changed.emit(self._current)
+        """兼容旧接口：忽略历史 reduce_motion 配置，不再触发重绘。"""
+        return
 
     def duration(self, key: str = "m_base") -> int:
-        if self.reduce_motion():
-            return 0
+        """恒返回主题令牌值；不因系统偏好或旧配置归零。"""
         return int(getattr(self._current, key))
 
     def system_appearance(self) -> str:
@@ -486,9 +577,14 @@ class ThemeManager(QObject):
         return THEMES[self._theme_id][appearance]
 
     def _sync(self) -> None:
-        theme = self._resolve()
+        try:
+            theme = self._resolve()
+        except Exception:
+            # 令牌缺失/解析失败：回退最近一次有效主题，不留下半渲染状态。
+            theme = self._last_good
         if theme != self._current:
             self._current = theme
+            self._last_good = theme
             self.changed.emit(theme)
 
 
@@ -515,6 +611,7 @@ _MAIN_QSS = Template(r"""
  * ========================================================================== */
 * { font-family: $font_text; }
 QFrame#shell { background: $bg; border: 1px solid $border; border-radius: 18px; }
+QFrame#shell[maxed="true"] { border: none; border-radius: 0; }
 QWidget#body { background: transparent; }
 QWidget#titlebar { background: transparent; }
 QLabel#pagecrumb { color: $text_disabled; font-size: 13px; font-weight: 500; }
@@ -552,18 +649,41 @@ QWidget#stage { background: transparent; }
 QLabel#stageeyebrow { color: $text_muted; font-size: 12px;
                       letter-spacing: 2px; font-weight: 700; }
 QLabel#stagetrack { color: $text; font-size: 30px; font-weight: 600;
-                    font-family: "Noto Serif SC", "Source Han Serif SC",
-                                 "Songti SC", "SimSun", serif; }
+                    font-family: $font_display; }
 QLabel#stageartist { color: $text_secondary; font-size: 14px; }
+QLabel#stagestats { color: $text_muted; font-size: 12px; letter-spacing: 0.3px; }
+QLabel#stagelyrichead { color: $text; font-size: 16px; font-weight: 700;
+                        letter-spacing: 0.5px; }
+QLabel#stagelyricsync { color: $text_muted; font-size: 12px;
+                        letter-spacing: 1px; font-weight: 600; }
 QPushButton#stageghost { color: $text_secondary; padding: 6px 12px;
                          font-size: 12px; font-weight: 600; }
 QWidget#reportPage, QWidget#historyPage { background: $bg; }
+QWidget#profilePage, QWidget#profileScroll, QWidget#profileBody { background: $bg; }
+QLabel#sidegroup { color: $text_muted; font-size: 12px; font-weight: 600; }
+QLabel#settingsGroup { color: $text_muted; font-size: $fs_eyebrowpx;
+    font-weight: 700; letter-spacing: 1.2px; padding: 6px 4px 0 4px; }
+QLabel#profileTitle { color: $text; font-size: 20px; font-weight: 700; }
+QLabel#profileSub { color: $text_secondary; font-size: 14px; font-weight: 600; }
+QLabel#profileDevice { color: $text_muted; font-size: 12px; }
+QLabel#profileSection { color: $text; font-size: 16px; font-weight: 600; }
+QLineEdit#profileNickname { background: $surface; color: $text;
+    border: 1px solid $border_strong; border-radius: $r_controlpx;
+    padding: 0 12px; min-height: 32px; font-size: 13px; }
+QLineEdit#profileNickname:focus { border-color: $focus; }
+QLabel#coverTileArt { background: $surface_raised; color: $text_muted;
+    border-radius: $r_cardpx; font-size: 34px; font-weight: 700; }
+QLabel#coverTileTitle { color: $text; font-size: 13px; font-weight: 600;
+    background: transparent; }
+QLabel#coverTileArtist { color: $text_muted; font-size: 12px;
+    background: transparent; }
+QLabel#coverWallEmpty { color: $text_muted; font-size: 12px;
+    padding: 18px 0; background: transparent; }
 QWidget#reportScroll { background: $bg; border: none; }
 QWidget#reportBody { background: transparent; }
 QWidget#settingsPage { background: $bg; }
 QLabel#reportTitle { color: $text; font-size: 28px; font-weight: 600;
-                     font-family: "Noto Serif SC", "Source Han Serif SC",
-                                  "Songti SC", "SimSun", serif; }
+                     font-family: $font_display; }
 QLabel#reportSub { color: $text_muted; font-size: 13px; }
 QPushButton#dangerGhost { background: transparent; color: $danger;
                           border: 1px solid $danger; border-radius: $r_controlpx;
@@ -575,15 +695,13 @@ QLabel#heroCaption { color: $text_muted; font-size: 12px; font-weight: 600; }
 QLabel#heroChip { color: $accent_text; background: $accent_soft;
                   border-radius: 7px; padding: 3px 9px; font-size: $fs_smallpx; }
 QLabel#heroValue { color: $text; font-size: 52px; font-weight: 600;
-                   font-family: "Noto Serif SC", "Source Han Serif SC",
-                                "Songti SC", "SimSun", serif; }
+                   font-family: $font_display; }
 QLabel#heroUnit { color: $text_muted; font-size: 12px; }
 QFrame#statTile, QFrame#reportCard, QFrame#reportEmptyCard {
     background: transparent; border: none;
     border-top: 1px solid $divider; border-radius: 0; }
 QLabel#statValue { color: $text; font-size: 28px; font-weight: 600;
-                   font-family: "Noto Serif SC", "Source Han Serif SC",
-                                "Songti SC", "SimSun", serif; }
+                   font-family: $font_display; }
 QLabel#statCaption { color: $text_secondary; font-size: 13px; }
 QLabel#cardHead { color: $text_muted; font-size: $fs_captionpx; font-weight: 700;
                   letter-spacing: 1px; }
@@ -596,15 +714,14 @@ QLabel#reportEmptyTitle { color: $text; font-size: 20px; font-weight: 700; }
 QLabel#reportEmptyHint { color: $text_muted; font-size: 13px; }
 QScrollArea { background: transparent; border: none; }
 QScrollArea > QWidget > QWidget { background: transparent; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: $scrollbar_handle; border-radius: 3px;
-                              min-height: 36px; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
+QScrollBar::handle:vertical { background: $scrollbar_handle; border-radius: 4px;
+                              min-height: 32px; }
 QScrollBar::handle:vertical:hover { background: $border_strong; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QLabel#historyPageTitle { color: $text; font-size: 28px; font-weight: 600;
-                          font-family: "Noto Serif SC", "Source Han Serif SC",
-                                       "Songti SC", "SimSun", serif; }
+                          font-family: $font_display; }
 QLabel#historyPageSub { color: $text_muted; font-size: 13px; font-weight: 400; }
 QWidget#historyRow { background: transparent; border: none;
                      border-bottom: 1px solid $divider; border-radius: $r_rowpx; }
@@ -620,8 +737,7 @@ QLabel#historyMeta { color: $text_muted; font-size: 12px; font-weight: 400;
                      font-feature-settings: "tnum" 1; }
 QWidget#playlistPage { background: $bg; }
 QLabel#playlistPageTitle { color: $text; font-size: 28px; font-weight: 600;
-                           font-family: "Noto Serif SC", "Source Han Serif SC",
-                                        "Songti SC", "SimSun", serif; }
+                           font-family: $font_display; }
 QLabel#playlistSubtitle { color: $text_muted; font-size: 13px; font-weight: 400; }
 QFrame#playlistPanel { background: transparent; border: none;
                        border-bottom: 1px solid $divider; }
@@ -704,9 +820,10 @@ QPushButton#quick:focus, QPushButton#stageghost:focus,
 QPushButton#dangerGhost:focus, QPushButton#ghost:focus {
     border: 1px solid $focus; }
 QPushButton#historyRow:focus { border-color: $focus; }
-/* 播放条：不再是一块浮起的深色玻璃板，而是舞台底部的一条平铺控制区；
-   进度刻度带贴在它的上沿，与左右留白对齐。 */
-QFrame#playbar { background: transparent; border: none; }
+/* 播放条：舞台底部的控制坞。用比壳底深一档的表面 + 细分隔线收住，
+   进度刻度带贴在上沿，和左右留白同一条基线。 */
+QFrame#playbar { background: $glass_fill; border: 1px solid $glass_border;
+                 border-radius: $r_cardpx; }
 QFrame#appearanceCard { background: transparent; border: none; }
 QLabel#appearanceTitle { color: $text; font-size: 13px; font-weight: 600; }
 QLabel#rowlabel { color: $text; font-size: 13px; font-weight: 400; }
@@ -753,8 +870,7 @@ _OVERLAY_QSS = Template(r"""
 QDialog, QMessageBox, QMenu { background: $surface_raised; color: $text; }
 QLabel { color: $text; font-size: $fs_bodypx; background: transparent; }
 QLabel#wdtitle { color: $text; font-size: 22px; font-weight: 600;
-                 font-family: "Noto Serif SC", "Source Han Serif SC",
-                              "Songti SC", "SimSun", serif; }
+                 font-family: $font_display; }
 QLabel#wdbody { color: $text_secondary; font-size: 13px; }
 QPushButton { background: $surface_raised; color: $text;
               border: 1px solid $border_strong; border-radius: $r_controlpx;
@@ -863,6 +979,7 @@ QWidget#overlaySunken { background: $surface_sunken; color: $text; }
 
 
 _PLACEHOLDER_RE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
+_QSS_CACHE: dict = {}
 
 
 # ---- contrast helpers ---------------------------------------------------
@@ -938,6 +1055,10 @@ def build_qss(theme: Theme, scope: str = "main") -> str:
 
     The result is guaranteed to contain no unresolved ``$token`` placeholder.
     """
+    cache_key = (theme, scope)
+    cached = _QSS_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     if scope == "main":
         template = _MAIN_QSS
     elif scope == "overlay":
@@ -956,4 +1077,5 @@ def build_qss(theme: Theme, scope: str = "main") -> str:
     leftover = _PLACEHOLDER_RE.findall(rendered)
     if leftover:
         raise ValueError("unresolved qss placeholders: %s" % sorted(set(leftover)))
+    _QSS_CACHE[cache_key] = rendered
     return rendered

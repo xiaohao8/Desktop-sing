@@ -234,6 +234,78 @@ def _remember_cover(url: str, data: bytes):
         _COVER_MEMORY_CACHE[url] = data
 
 
+def _cover_mirrors(url: str) -> list:
+    """网易云图片域名的等价镜像。别的域名原样返回，不做任何猜测。
+
+    p1~p4.music.126.net 是同一套图床的等价入口（实测同一张图四个 host
+    都能取到）。单个 host 偶发 5xx / 超时时，换一个通常立刻就好。
+    """
+    host = ""
+    try:
+        from urllib.parse import urlsplit
+        host = urlsplit(url).hostname or ""
+    except Exception:
+        return [url]
+    if not host.endswith(".music.126.net"):
+        return [url]
+    out = [url]
+    for prefix in ("p3", "p4", "p1", "p2"):
+        alt_host = prefix + ".music.126.net"
+        if alt_host == host:
+            continue
+        out.append(url.replace(host, alt_host, 1))
+    return out
+
+
+def _cover_download_with_mirrors(url: str, timeout: float):
+    """取封面字节：主地址失败就换镜像重试，全失败才把最后一次异常抛出去。
+
+    原来只请求一次，任何一次抖动（实测偶发 10s 超时 / 5xx）都会让这首歌
+    **整首都看不到封面** —— 缓存里没写成功，下次进来还是同一个坏地址。
+    换镜像重试后，成功的那份按**原始 URL** 落缓存，之后命中不再走网络。
+    """
+    last_exc = None
+    for i, candidate in enumerate(_cover_mirrors(url)):
+        # 镜像只是兜底，别把等待时间成倍放大：首个地址给足 timeout，
+        # 后续镜像各给一半，最坏总耗时仍控制在 ~2 倍 timeout 内。
+        wait = float(timeout) if i == 0 else max(1.5, float(timeout) * 0.5)
+        try:
+            data = http_get(candidate, timeout=wait)
+        except Exception as exc:
+            last_exc = exc
+            continue
+        if data and len(data) <= _COVER_MAX_BYTES and _looks_like_image(data):
+            return data
+        last_exc = ValueError("cover response is empty, too large or not an image")
+    if last_exc is not None:
+        raise last_exc
+    return None
+
+
+def fetch_cover_with_retry(url: str, still_needed=None, timeout: float = 5.0,
+                           retries: int = 1, delay: float = 4.0):
+    """取封面，失败就隔几秒再试一次；全失败返回 None（不抛给调用方）。
+
+    以前一次失败就整首空白：换歌瞬间网络抖一下，这首歌从封面到结束都不会
+    再发请求（_cover_needed 只在换歌/重取歌词时才重新判）。重试一次能把
+    「偶发超时」和「真没图」区分开，又不至于对着死地址反复打。
+    still_needed: 每轮重试前复查（换了歌就别再下旧封面）。
+    """
+    attempts = max(1, int(retries) + 1)
+    for i in range(attempts):
+        if i and still_needed is not None and not still_needed():
+            return None
+        if i:
+            time.sleep(max(0.2, float(delay)))
+        try:
+            pix = fetch_cover_image(url, timeout=timeout)
+        except Exception:
+            pix = None
+        if pix is not None:
+            return pix
+    return None
+
+
 def fetch_cover_image(url: str, timeout: float = 5.0):
     """按 URL 读取封面字节；内存/磁盘命中时不重复发起网络请求。"""
     if not url:
@@ -282,7 +354,7 @@ def fetch_cover_image(url: str, timeout: float = 5.0):
         except OSError:
             pass
 
-        data = http_get(url, timeout=timeout)
+        data = _cover_download_with_mirrors(url, timeout)
         if not data or len(data) > _COVER_MAX_BYTES or not _looks_like_image(data):
             raise ValueError("cover response is empty, too large or not an image")
         os.makedirs(COVER_CACHE_DIR, exist_ok=True)
@@ -351,10 +423,14 @@ _VERSION_RULES = (
     # 「Live版」这种中文紧跟英文的写法 \b 不成立（live 与 版 之间没有词边界），
     # 所以用 (?<![a-z]) / (?![a-z]) 代替 \b：既能匹配「Live版」，又不会误伤 lively。
     ("live", r"(?<![a-z])live(?![a-z])|现场版?|直播版?|不插电|纯享版|演唱会|实况"),
-    ("inst", r"伴奏|instrumental|消音版?|纯音乐"),
+    ("inst", r"伴奏|instrumental|消音版?|纯音乐|钢琴(?:版|曲|cover|ver)"
+             r"|piano\s*(?:ver|version|cover|inst)|八音盒|music\s*box"
+             r"|吉他版?|古筝版?|尤克里里版?"),
     ("mix", r"dj(?![a-z])|rmx(?![a-z])|remix|混音版|mix版|加速版|变速版"),
     ("remaster", r"remaster|重制版?|hi-?res|高解析"),
-    ("cover", r"(?<![a-z])cover(?![a-z])|翻唱"),
+    # 换人重唱的版本：歌词文字一样、分段与节奏多半被重新演绎，时间轴对不上，
+    # 和翻唱同等对待（排在录音室版之后）。
+    ("cover", r"(?<![a-z])cover(?![a-z])|翻唱|女声版?|男声版?|童声版?|合唱版?"),
     ("karaoke", r"karaoke|卡拉\s*ok|卡拉OK|K歌版?"),
 )
 
@@ -454,14 +530,75 @@ _CREDIT_ROLE = (r"作?词|作曲|词曲|编曲|和声|合声|合唱|混音|缩�
 
 _CREDIT_SUFFIX = r"(?:工程师|工程|师|助理|人|编写|编辑|制作|设计|文案|总监|指导|老师|后期|混音|缩混|录音|监制|棚|室|统筹|企划|营销|出品|公司|团队|鸣谢|指导老师)"
 
-_CREDIT_PAT = re.compile(
-    # v2.0.7：三处放宽（真实歌曲回归抓出的三类漏删，见 _monfull/track_0134）：
-    #  · 后缀可重复：「配唱制作人」= 配唱+制作+人（旧正则只允许一个后缀）
-    #  · 英文角色名可**紧贴**中文角色词：「人声编辑Vocal Editing:」「童声child's voice:」
-    #    （旧正则要求空格分隔，「人声编辑Vocal」无空格 → 整行漏删）
-    #  · 角色词补充：缩混 / 戏腔 / 童声 / Produced by / 词曲鸣谢 等（缓存实测高频漏网词）
-    r"^\s*(?:" + _CREDIT_ROLE + r")(?:" + _CREDIT_SUFFIX + r")*(?:\s*[A-Za-z.&'\-() /|]+)*\s*[:：]"
-    r"|^\s*(?:" + _CREDIT_ROLE + r")(?:" + _CREDIT_SUFFIX + r")*\s*$", re.I)
+# v2.0.7：三处放宽（真实歌曲回归抓出的三类漏删，见 _monfull/track_0134）：
+#  · 后缀可重复：「配唱制作人」= 配唱+制作+人（旧正则只允许一个后缀）
+#  · 英文角色名可**紧贴**中文角色词：「人声编辑Vocal Editing:」「童声child's voice:」
+#    （旧正则要求空格分隔，「人声编辑Vocal」无空格 → 整行漏删）
+#  · 角色词补充：缩混 / 戏腔 / 童声 / Produced by / 词曲鸣谢 等（缓存实测高频漏网词）
+#
+# ⚠️ 2026-12-16 真机：原正则
+#   `^\s*(?:ROLE)(?:SUFFIX)*(?:\s*[A-Za-z.&'\-() /|]+)*\s*[:：]`
+# 第三段是**嵌套量词**（空格既归 \s* 又归字符类，每个空格都能拆给任意一段），
+# 对「以英文角色词开头、有一串空格、却没有冒号」的名单行发生灾难回溯：
+# 网易云《富士山下》返回的「Recorded at aroom studio & seewisehk,」单次
+# `search` 实测 44.7 秒、「Strings Arranged & Conducted by 陈珀」5.6 秒——
+# worker 霸占 GIL，主线程拿不到 GIL，整个程序假死 47~50 秒（10:01 那次更久），
+# 日志里只剩「主线程停顿 47.7s」+ 一次「全部源均无结果」。
+# 现在改为手写线性判定（角色前缀 + 后缀可达位置 DP + 尾部字符类），
+# 语义与原正则一致、回溯为零。
+_CREDIT_ROLE_ALTS = tuple(a for a in _CREDIT_ROLE.split("|") if a)
+_CREDIT_SUFFIX_ALTS = tuple(s for s in _CREDIT_SUFFIX[3:-1].split("|") if s)
+_CREDIT_ROLE_RES = tuple(
+    re.compile(r"^\s*(?:%s)" % a, re.I) for a in _CREDIT_ROLE_ALTS)
+_CREDIT_SUFFIX_LOW = tuple(s.lower() for s in _CREDIT_SUFFIX_ALTS)
+_CREDIT_TAIL_ASCII = re.compile(r"^[A-Za-z.&'\-() /|\s]*[:：]")
+
+
+def _credit_line_like(t: str) -> bool:
+    """制作名单行（角色[+后缀...][+英文/空白] +冒号，或整行只有角色）。
+
+    线性扫描，**不要改回重复量词正则**（见上方 2026-12-16 事故注释）。
+    """
+    if not t:
+        return False
+    starts = []
+    for rx in _CREDIT_ROLE_RES:
+        m = rx.match(t)
+        if m:
+            starts.append(m.end())
+    if not starts:
+        return False
+    low = t.lower()
+    seen = set()
+    stack = list(starts)
+    while stack:
+        i = stack.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        rest = t[i:]
+        # 原第一支：后面只接「英文/空格/符号」再接冒号
+        if _CREDIT_TAIL_ASCII.match(rest):
+            return True
+        # 原第二支：后面只有空白（整行就是角色名）
+        if not rest.strip():
+            return True
+        n = len(t)
+        for suf, sl in zip(_CREDIT_SUFFIX_ALTS, _CREDIT_SUFFIX_LOW):
+            if low.startswith(sl, i) and i + len(suf) <= n:
+                stack.append(i + len(suf))
+    return False
+
+
+class _CreditLineMatcher:
+    """兼容旧调用 `_CREDIT_PAT.search(t)`；线性判定，无正则回溯。"""
+
+    @staticmethod
+    def search(t):
+        return True if _credit_line_like(t) else None
+
+
+_CREDIT_PAT = _CreditLineMatcher()
 
 # 宽松版（无冒号也认），只在歌曲开头十几秒内使用：
 # "lyric / compos / written" 这些英文词本身可能出现在正常歌词里，不能全局启用。
@@ -828,6 +965,7 @@ def fetch_netease_lyric_full(song_id: str, timeout: float = 8.0):
 _LRCLIB_HOST = "lrclib.net"
 _lrclib_ip_lock = threading.Lock()
 _lrclib_good_ip = None      # 上次成功的 Cloudflare IP（进程内记忆，热路径直接用它）
+_lrclib_tb_t = 0.0          # 上次打完整 traceback 的时刻（日志节流用）
 
 
 def _lrclib_get_via_ips(url: str, timeout: float = 6.0) -> bytes:
@@ -861,7 +999,12 @@ def _lrclib_get_via_ips(url: str, timeout: float = 6.0) -> bytes:
         ips.insert(0, _lrclib_good_ip)
     last = None
     orig = socket.getaddrinfo
-    with _lrclib_ip_lock:
+    # 拿不到锁就立刻放弃这次 LRCLIB：那边已经有一条线程在慢慢试 IP，
+    # 后面的排进来只会把 6s 超时乘起来。2026-12-14 23:18 实测同一次抓词里
+    # 六条 worker 全卡在这把锁上，一首歌干等 46s，界面看起来像假死。
+    if not _lrclib_ip_lock.acquire(timeout=1.5):
+        raise TimeoutError("lrclib 逐 IP 通道正忙，跳过本次")
+    try:
         for ip in ips:
             try:
                 def _patched(h, *a, **kw):
@@ -879,6 +1022,8 @@ def _lrclib_get_via_ips(url: str, timeout: float = 6.0) -> bytes:
                 last = e
             finally:
                 socket.getaddrinfo = orig
+    finally:
+        _lrclib_ip_lock.release()
     _lrclib_good_ip = None               # 全挂：清掉记忆，下轮重新试
     if last is None:
         raise RuntimeError("lrclib 逐 IP 直连没有可用地址")
@@ -918,8 +1063,17 @@ def fetch_lrclib_candidates(title: str, artist: str, timeout: float = 8.0):
         url = ("https://lrclib.net/api/search?track_name=%s&artist_name=%s"
                % (urllib.parse.quote(title), urllib.parse.quote(artist)))
         data = json.loads(_lrclib_fetch_json(url, timeout).decode("utf-8", "ignore"))
-    except Exception:
-        log("LRCLIB search failed: " + traceback.format_exc())
+    except Exception as e:
+        # 这个源长期「握手成功、读包超时」（Cloudflare 慢速滴流），每次都打完整
+        # traceback 只会把用户日志刷成几百行、真问题反而被埋。改成一行摘要；
+        # 完整栈每个进程只留一次（0.0 = 还没打过），第一次足以定位。
+        global _lrclib_tb_t
+        if _lrclib_tb_t == 0.0:
+            _lrclib_tb_t = time.time()
+            log("LRCLIB search failed: %s: %s\n%s"
+                % (type(e).__name__, e, traceback.format_exc()))
+        else:
+            log("LRCLIB search failed: %s: %s" % (type(e).__name__, e))
         data = None
     for it in (data or [])[:5]:
         synced = it.get("syncedLyrics") or ""
@@ -1574,6 +1728,12 @@ def score_lyrics(lines, words=None, trans=None, duration: float = 0.0,
             score -= 30
     if artist_c and singer and not _singer_matches(artist_c, singer):
         score -= 60                                   # 错配重罚，压过逐字的 +30
+    # 文种否决（2026-12-14 23:0x）：中文歌名配了一整篇英文词（或反过来），
+    # 只可能是串了别人的词。实测真机出现「周杰伦的歌 + but i'm feeling that
+    # i will…19 行英文」，标题兜底把某个英文版顶了上来 —— 用户眼里就是
+    # 「播放和歌词完全对不上」。这条比错配更硬，因为连语言都不一样。
+    if title_c and _looks_other_language(title_c, lines):
+        score -= 70
     # 变速版本否决（2026-12-02）：1.2x / 女声版 / DJ 版这类「整条时间轴被按比例
     # 压缩」的歌词，末行离时长只差 17s，落进「正常长尾奏」容差被放行，播起来
     # 每一行都越走越早。只有歌词自带标题才判得出，所以放在最后、只在有标题时生效。
@@ -1585,6 +1745,35 @@ def score_lyrics(lines, words=None, trans=None, duration: float = 0.0,
         except AttributeError:                        # 老版本 match 模块，忽略
             pass
     return score
+
+
+_CJK_CH = re.compile(r"[\u3400-\u9fff]")
+
+
+def _looks_other_language(title_c: str, lines) -> bool:
+    """标题是中文、歌词却基本没有中文（或反过来）→ 多半是别人的词。
+
+    只看「量」不看具体词：中文标题下英文歌名／英文版翻唱都可能正常出现，
+    但整篇 40 个以上字母、中文字符占比不到 10%，就不可能是这首歌的中文词。
+    """
+    t = (title_c or "").strip()
+    if not t or not lines:
+        return False
+    body = " ".join(str(r[1]) for r in lines[:60] if len(r) > 1)
+    if not body.strip():
+        return False
+    cjk = len(_CJK_CH.findall(body))
+    latin = len(re.findall(r"[A-Za-z]", body))
+    total = cjk + latin
+    if total <= 0:
+        return False
+    ratio_cjk = cjk / total
+    t_cjk = bool(_CJK_CH.search(t))
+    # 只判「中文标题 + 整篇拉丁字母」这一向。反过来（英文标题 + 中文词）在国内
+    # 源里太常见了（外文歌的中文版 / 官方中文译词），罚它会误伤，不碰。
+    if t_cjk and latin > 40 and ratio_cjk < 0.10:
+        return True
+    return False
 
 
 def _credit_suspect(txt: str) -> bool:
@@ -1688,6 +1877,9 @@ def clean_lyrics(lines, words=None, trans=None, keep_info: bool = False,
     return new_lines, new_words, new_trans
 
 
+_log_gap_seen = {}   # (歌名, 歌手, 空档秒) -> 上次记录时刻，避免多源重复刷同一句
+
+
 def _log_gap(title_c, artist_c, lines):
     """时间轴有大空档时落一行日志（用户报「卡住」时先看这里）。
 
@@ -1705,6 +1897,15 @@ def _log_gap(title_c, artist_c, lines):
         return
     for a, b in pairs:
         if b - a >= worst - 0.01:
+            # 同一次加载里多个源都会走到这里，同一首歌的空档会被记两三条。
+            # 30 秒内同一 (歌, 空档) 只记一次。
+            key = (title_c, artist_c, round(b - a, 1))
+            now_t = time.time()
+            if now_t - _log_gap_seen.get(key, 0.0) < 30.0:
+                return
+            if len(_log_gap_seen) > 200:
+                _log_gap_seen.clear()
+            _log_gap_seen[key] = now_t
             log("歌词：时间轴有空档 %.1fs（%.1f→%.1f，中位 %.1fs）%s - %s"
                 " —— 这一段会停在上一句不动，不是卡死"
                 % (b - a, a, b, med, title_c, artist_c))
@@ -1853,22 +2054,32 @@ def to_traditional(text: str, table: dict = None) -> str:
     return "".join(t.get(c, c) for c in text)
 
 
+_SINGER_SPLIT_RE = re.compile(
+    r"[\(\)（）\[\]【】/、,，;；·&|]+"
+    r"|(?<![a-z])(?:feat|ft|and)(?![a-z])"
+    r"|与"
+    # 只在两个汉字之间的空白处切（「周杰伦 杨瑞代」），英文名里的空格必须保留：
+    # 拆成 taylor/swift 后 "taylor" 会误配 Taylor Lautner。
+    r"|(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])")
+
+
 def _singer_tokens(singer: str) -> set:
     """把歌手字段拆成可比对的词元。
 
     各源形态差异很大，要统一：
       「买辣椒也用券」              → {买辣椒也用券}
       「冯沁苑(买辣椒也用券)」      → {冯沁苑, 买辣椒也用券}   括号里常是原唱名
+      「周杰伦 / 杨瑞代」           → {周杰伦, 杨瑞代}
       「BEYOND」vs「Beyond」        → 归一化后都是 beyond
       「周深」/「周杰伦」            → 各自独立，不做子串误判
     分隔符覆盖中英文括号、斜杠、逗号、连字符、&、feat. 等常见写法。
+
+    ⚠️ 旧实现把分隔符替换成空格后**直接 norm_text**，而 norm_text 会把空白
+    一起删掉，`.split()` 永远只得到一个词元 —— 「周杰伦 / 杨瑞代」变成
+    「周杰伦杨瑞代」，多歌手字段一条都匹配不上。现在按分隔符**先切再归一**。
     """
-    s = singer or ""
-    for sep in ("(", "（", ")", "）", "[", "]", "【", "】",
-                "/", "、", ",", "，", ";", "；", "·", "&", "|",
-                "feat", "ft", "and", "与", "、"):
-        s = s.replace(sep, " ")
-    return {t for t in norm_text(s).split() if t} or ({norm_text(singer)} if norm_text(singer) else set())
+    return {norm_text(t) for t in _SINGER_SPLIT_RE.split(singer or "")
+            if norm_text(t)}
 
 
 # 音源元数据里的「翻唱」标记。出现这些词时，singer 字段填的是**翻唱者**而不是
@@ -1877,6 +2088,73 @@ def _singer_tokens(singer: str) -> set:
 # 这种情况下拿 singer 做否决会**误伤正确结果**，只能放行。
 _COVER_MARK = re.compile(r"翻唱|cover|covers|covered|remix|live|伴奏|instrumental|cover\s*by",
                          re.I)
+
+
+# 中英文艺名对照：LRCLIB 等海外源的 singer 字段常写英文名（Jay Chou / Eason
+# Chan / G.E.M.），而播放器给的是中文名。只靠词元包含会判成「不是同一人」，
+# 于是退化成纯歌名匹配，同名不同版本（Live/翻唱/伴奏）就会被错选，时间轴
+# 跟着错。这张表只收录高频、且艺名唯一的名人，宁少勿滥；未收录的仍走原来的
+# 词元匹配，不会因为「查不到别名」而误配。
+_ARTIST_ALIASES = {
+    "周杰伦": ("jay chou", "jay"),
+    "陈奕迅": ("eason chan", "eason"),
+    "林俊杰": ("jj lin", "jj"),
+    "孙燕姿": ("stefanie sun", "sun yanzi"),
+    "梁静茹": ("fish leong", "leong"),
+    "邓紫棋": ("g.e.m.", "gem", "tang tsz kei"),
+    "王力宏": ("leehom wang", "leehom"),
+    "蔡依林": ("jolin tsai", "jolin"),
+    "五月天": ("mayday",),
+    "张学友": ("jacky cheung",),
+    "刘若英": ("rene liu",),
+    "莫文蔚": ("karen mok",),
+    "许嵩": ("vae", "xu song"),
+    "薛之谦": ("joker xue", "xue zhiqian"),
+    "李荣浩": ("li ronghao",),
+    "田馥甄": ("hebe tien", "hebe"),
+    "张惠妹": ("a-mei", "amei", "chang hui-mei"),
+    "陶喆": ("david tao",),
+    "萧敬腾": ("jam hsiao",),
+    "杨丞琳": ("rainie yang",),
+    "光良": ("michael wong",),
+    "张韶涵": ("angela chang",),
+    "潘玮柏": ("wilber pan",),
+    "汪峰": ("wang feng",),
+    "毛不易": ("mao buyi",),
+    "周深": ("zhou shen", "charlie zhou"),
+    "华晨宇": ("hua chenyu",),
+    "张杰": ("jason zhang",),
+    "李宇春": ("chris lee",),
+    "汪苏泷": ("silence wang",),
+}
+
+_match_log_key = (None, 0.0)   # 「歌手全都不匹配」日志节流：(歌手, 时刻)
+
+# 候选标题里自带「原唱：周杰伦」这类归属说明。各源把翻唱条目的 singer 填成
+# 翻唱者，歌名里却老老实实写着原唱；不把它算进来，正确那份就会被判成错配，
+# 整首歌退回「只按歌名猜」，同名不同版的时间轴跟着错。
+_ORIG_HINT_RE = re.compile(
+    r"原唱者?[:：]\s*([^)）\]】,，/|]+)", re.I)
+
+
+def _original_artist_hint(name: str) -> str:
+    """从候选标题里取「原唱：X」的 X；没有则空串。"""
+    m = _ORIG_HINT_RE.search(name or "")
+    return (m.group(1).strip() if m else "")
+
+
+def _alias_forms(name: str) -> set:
+    """一个歌手名的等价写法集合（原名 + 表里的中/英艺名）。"""
+    base = norm_text(name)
+    out = {base} if base else set()
+    if not base:
+        return out
+    for key, alts in _ARTIST_ALIASES.items():
+        k = norm_text(key)
+        if base == k or (len(k) >= 2 and (k in base or base in k)):
+            out.add(k)
+            out.update(norm_text(a) for a in alts if norm_text(a))
+    return out
 
 
 def _singer_matches(artist_c: str, singer: str) -> bool:
@@ -1901,7 +2179,11 @@ def _singer_matches(artist_c: str, singer: str) -> bool:
         return True
     # 任一歌手词元整词命中即算同一人（覆盖「冯沁苑(买辣椒也用券)」这类写法）
     a = norm_text(artist_c)
-    return any(t == a or a in t or t in a for t in _singer_tokens(singer))
+    if any(t == a or a in t or t in a for t in _singer_tokens(singer)):
+        return True
+    # 中英文艺名对照：「周杰伦」↔「Jay Chou」。海外源写英文名时，只靠词元
+    # 包含永远判不出来，会退化成纯歌名匹配并可能选中同名 Live/翻唱版。
+    return bool(_alias_forms(artist_c) & _alias_forms(singer))
 
 
 def _match_candidates(cands, title_c, artist_c="", duration=0.0, vtags=None):
@@ -1934,11 +2216,18 @@ def _match_candidates(cands, title_c, artist_c="", duration=0.0, vtags=None):
         return bool(n) and (n == norm_t or norm_t in n or n in norm_t)
 
     def singer_ok(it):
-        return _singer_matches(artist_c, it.get("singer") or "")
+        # 「原唱：周杰伦」写进歌名的翻唱条目也算对得上：词大概率就是原词，
+        # 而它的 singer 字段只是翻唱者。不认这一条，正确候选会被整批淘汰。
+        if _singer_matches(artist_c, it.get("singer") or ""):
+            return True
+        return _singer_matches(artist_c, _original_artist_hint(it.get("name") or ""))
 
     def rank(it):
-        # 版本一致度优先：Live 版 / 录音室版同名时靠它区分
-        return (_version_group(vtags, it.get("name")),
+        # 版本一致度优先：Live 版 / 录音室版同名时靠它区分。
+        # group 越小越好，但外层是 reverse=True 排序，所以取负号；
+        # pick() 已经先把「明确另一版」的过滤掉了，这里只兜住全组都是
+        # 另一种版本时的相对次序（例如整批都是钢琴版）。
+        return (-_version_group(vtags, it.get("name")),
                 version_fit(vtags, duration, it.get("name"), it.get("duration")),
                 norm_text(it.get("name")) == norm_t)
 
@@ -1962,8 +2251,16 @@ def _match_candidates(cands, title_c, artist_c="", duration=0.0, vtags=None):
     # 全都不匹配：只要有歌名能对上的就退而求其次（同名歌也算命中用户意图）
     loose = [it for it in rest if name_ok(it)]
     if loose and norm_a:
-        log("match: no candidate singer matches %r, falling back to title-only"
-            % artist_c)
+        # 同一次加载里 QQ / 网易云各算一遍候选，同一句会连打两条；30 秒内
+        # 同一歌手只记一次，日志里保留证据但不重复刷屏。
+        global _match_log_key
+        now_t = time.time()
+        if _match_log_key[0] != artist_c or now_t - _match_log_key[1] > 30.0:
+            _match_log_key = (artist_c, now_t)
+            _seen = ", ".join(
+                repr(it.get("singer") or "") for it in loose[:4])
+            log("match: no candidate singer matches %r (候选=%s), "
+                "falling back to title-only" % (artist_c, _seen))
     return pick(loose)
 
 
@@ -2016,9 +2313,15 @@ def _source_mark(src: str, ok: bool):
         else:
             h["fail"] += 1
             if h["fail"] >= _SOURCE_COOL_STREAK:
-                h["cool_until"] = time.time() + _SOURCE_COOL_TTL
-                log("源健康: %s 连续失败 %d 次，冷却 %.0f 秒（超时减半、预算收窄）"
-                    % (src, h["fail"], _SOURCE_COOL_TTL))
+                now_t = time.time()
+                # 只在「进入冷却」这一刻记一条。旧实现每次失败都记，lrclib
+                # 不通时日志里 12 条一样的「连续失败 N 次，冷却 600 秒」，
+                # 完全盖住了同期真正有用的信息。
+                newly_cooling = now_t >= h["cool_until"]
+                h["cool_until"] = now_t + _SOURCE_COOL_TTL
+                if newly_cooling:
+                    log("源健康: %s 连续失败 %d 次，冷却 %.0f 秒（超时减半、预算收窄）"
+                        % (src, h["fail"], _SOURCE_COOL_TTL))
 
 
 def _fetch_source(src: str, query: str, title_c: str, artist_c: str,
@@ -2288,8 +2591,11 @@ def _gather_sources(query, title_c, artist_c, duration, prefer_netease=None, vta
             if not (_c and _c.get("lines") and _s != "lrclib"):
                 continue
             sg = _c.get("singer") or ""
-            if sg:
-                if _singer_matches(artist_c, sg):
+            # 歌名里写了「原唱：X」时也算一方证据（翻唱条目的 singer 不可信）
+            if sg or _c.get("name"):
+                if (_singer_matches(artist_c, sg)
+                        or _singer_matches(artist_c,
+                                           _original_artist_hint(_c.get("name") or ""))):
                     votes_good += 1
                 else:
                     votes_bad += 1
@@ -2387,6 +2693,7 @@ def fetch_lyrics(title: str, artist: str, prefer_netease: bool = False,
     # 版本标记取自**原始歌名**：clean_query_text 会把 "(Live)" 抹掉，
     # 版本信息必须在清洗前提取，否则同名不同版本会共用一份缓存。
     vtags = version_tags(title or "")
+    stale = None    # 缓存被判「时长不符」时留一份兜底：联网也拿不到词时用它顶
     # strict_artist（用户手动「只要这一版」）必须绕过缓存：缓存里存的正是
     # 那个错配结果，不绕开的话重试多少次都是同一份错的。
     if os.path.exists(cp) and not strict_artist and not prefer_src \
@@ -2400,8 +2707,27 @@ def fetch_lyrics(title: str, artist: str, prefer_netease: bool = False,
                 if cache_timeline_broken(_cached, duration):
                     # 缓存里的时间轴只覆盖了整首的片段 —— 这是别的版本留下的
                     # 坏结果，继续用会一直「越唱越不对」。丢掉，走网络重取。
-                    log("歌词缓存时间轴与曲目时长不符，丢弃重取：%s - %s"
-                        % (title_c, artist_c))
+                    # 但先把这份留下来：网络全挂时（实测 lrclib 直连/换 IP 全
+                    # SSL 握手超时）宁可先显示这份，也别让整首歌停在占位文案。
+                    try:
+                        _sc, _sw, _st = clean_lyrics(
+                            _cached,
+                            {int(k): v for k, v in (data.get("words") or {}).items()},
+                            data.get("trans") or [], singer=artist_c)
+                        stale = {"lines": _sc, "words": _sw, "trans": _st,
+                                 "cover": data.get("cover") or None,
+                                 "sk": data.get("sk", True) is not False,
+                                 "roma": clean_lyrics_trans_only(data.get("roma") or []),
+                                 "cands": data.get("cands") or []}
+                    except Exception:
+                        stale = None
+                    try:
+                        _last = max(float(r[0]) for r in _cached)
+                    except (TypeError, ValueError, IndexError):
+                        _last = 0.0
+                    log("歌词缓存时间轴与曲目时长不符（末行 %.1fs / 时长 %.1fs），"
+                        "丢弃重取：%s - %s"
+                        % (_last, float(duration or 0.0), title_c, artist_c))
                 elif (_chdr and title
                       and _lyric_match.speed_conflict(_chdr, title)):
                     # 缓存里存的是变速版（1.2x / 女声 / DJ）的词：时长差 17s 骗过
@@ -2479,6 +2805,18 @@ def fetch_lyrics(title: str, artist: str, prefer_netease: bool = False,
             % (title_c, artist_c,
                " ".join("%s=%d" % (s, len((c or {}).get("lines") or []))
                         for s, c in (by_src or {}).items()) or "预算内无一响应"))
+        if stale and stale.get("lines"):
+            # 网络全军覆没（常见：lrclib SSL 握手超时 + 国内源预算耗尽）：
+            # 「时长对不上」的那份缓存也比空白强 —— 用户要的是「别整首歌没词」。
+            log("各源均无词，改用缓存里那份时间轴不符的歌词兜底：%s - %s"
+                % (title_c, artist_c))
+            lines = stale["lines"]
+            words = stale["words"]
+            trans = stale["trans"]
+            cover_url = cover_url or stale["cover"]
+            singer_ok = bool(stale["sk"])
+            roma = stale["roma"] or roma
+            cands = cands or stale["cands"]
     if lines and (not words or not trans) and used_src != "netease" \
             and not forced:
         # 缺逐字 / 翻译时借网易云同版本时间轴（同一录音版本一致）；

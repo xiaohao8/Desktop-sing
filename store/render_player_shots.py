@@ -4,7 +4,7 @@
 The 2.0.x product opens a real player window. Older Store screenshots showed
 only the desktop lyric overlay, so they no longer represent the first-run
 experience. This script renders the current player window, immersive mode,
-listening report, history page and mini bar at 1600x900.
+listening report, history page and mini bar at 1600x1000.
 
 Usage:
     .buildenv312\\Scripts\\python.exe store\\render_player_shots.py
@@ -23,7 +23,8 @@ os.chdir(ROOT)
 
 import _cfg_sandbox  # noqa: E402
 
-_cfg_sandbox.begin(hotkeys=False, keepalive=False, idle_saver=False)
+_cfg_sandbox.begin(hotkeys=False, keepalive=False, idle_saver=False,
+                   theme_id="celadon", appearance="light")
 # Store screenshots must be deterministic and must never add demo sessions to
 # the developer's real listening report.
 _SHOT_TMP = tempfile.TemporaryDirectory(prefix="desktop-sing-store-shots-")
@@ -36,7 +37,7 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap  # noqa: E4
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 OUT = os.path.join(ROOT, "store", "out", "shots")
-W, H = 1600, 900
+W, H = 1600, 1000
 LANG = "zh-CN"
 
 DEMO = {
@@ -149,9 +150,10 @@ def _seed_history(ov):
             plays=plays, total_seconds=float(seconds))
 
 
-def _settle(app, rounds=5):
+def _settle(app, rounds=9):
     for _ in range(rounds):
         app.processEvents()
+        time.sleep(0.02)
 
 
 def _save(widget, path):
@@ -271,7 +273,7 @@ def main():
     _settle(app)
     tracks = ov.listen_store.recent_tracks(4)
     if tracks:
-        player.history.show_track(tracks[0])
+        player.history.set_tracks(tracks)
     _settle(app)
     made.append(_save(player, _out_name(3, "history")))
 
@@ -280,15 +282,19 @@ def main():
     # minimum. Render the immersive chrome at the same fixed 16:9 canvas.
     player._immersive = True
     player.sidebar.hide()
+    player.queue.hide()
     player.titlebar.page_label.hide()
+    player.now.set_immersive(True)
     player.now.immersive_btn.setText(player._tr("退出沉浸"))
     player.now.immersive_btn.adjustSize()
     player.resize(W, H)
     _settle(app, 8)
     made.append(_save(player, _out_name(4, "immersive")))
     player._immersive = False
+    player.now.set_immersive(False)
     player.sidebar.show()
     player.titlebar.page_label.show()
+    player._sync_queue_visibility()
     player.now.immersive_btn.setText(player._tr("沉浸歌词"))
     player.now.immersive_btn.adjustSize()
     _settle(app)
@@ -299,6 +305,15 @@ def main():
     _settle(app)
     mini_path = _out_name(5, "mini")
     made.append(_save_mini(ov, mini_path))
+
+    player.navigate("settings")
+    _settle(app)
+    made.append(_save(player, _out_name(6, "settings")))
+
+    # 「我的」个人听歌档案页：统计卡 + 最近播放封面墙（本机数据，无账号属性）
+    player.navigate("profile")
+    _settle(app, 8)
+    made.append(_save(player, _out_name(8, "profile")))
 
     player._timer.stop()
     player.close()

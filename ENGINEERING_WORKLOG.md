@@ -697,3 +697,493 @@ git：`eb68860`（第 10-19 轮 UI 重做）+ `b11d280`（本轮）。**push 被
 验收：ruff clean；pytest **182 passed**；`_test_theme.py` 全部通过；`smoke_test.py` 全通过；
 `lyrics_view.py` 4999 行；快照 `t09–t14`；重新打包并重启；真机逐页核对
 （正在播放 / 设置 / 听歌报告），像素测得刻度带、封面、eyebrow 左边缘都在 x=452。
+## 第 23 轮（2026-12-13 深夜 / 12-14 凌晨）：把「歌词跟错播放器」这条链路从头堵死
+
+真机日志（pid 69100 / 23:31 与 00:10 两次）暴露了一条完整误判链：
+SMTC 读媒体属性偶发 RPC 失败（WinError -2147023170）→ 这一轮会话不可用 →
+窗口标题兜底选中**暂停中的 QQ 音乐**（窗口还挂着《你的温度》）→ 界面被顶 18 秒；
+另一处更直接：应用启动时 SMTC 还没就绪，标题源第一拍就把暂停的 QQ 顶了上去。
+
+1. `media/watcher.py` 新增 `should_adopt_title_fallback()`：SMTC 刚失联 15 秒内，
+   标题源只有「报的就是当前这首」才允许接管，报别的歌就保持画面等 SMTC 恢复；
+   宽限期后才允许兜底（没有 SMTC 的机器仍然有词）。`_external_poll` 返回
+   `served / held / none` 三态，`held` 时不清空界面也不忙转。
+2. 暂停中的标题源永不抢画面：标题源只能证明窗口存在，证明不了是用户在听的那首
+   （启动时实测）。已经在用标题源供数时例外（那是同一首的暂停）。
+3. `_AudioProbe` 增加**按会话电平**（IAudioSessionControl → QI IAudioMeterInformation →
+   GetPeakValue，实测可用）：醉里音乐 0.48、暂停的 QQ 音乐 0.000000。`is_active`
+   与 `is_process_silent` 优先用这个信号，设备电平只作退路；`_netease_audible`
+   同步改成按进程电平，避免「设备被别的播放器撑着」时误判。
+4. 标题源选源改成「优先选真的在出声的进程」，都拿不准时保持当前进程（不再按
+   EnumWindows 顺序抓到谁算谁）。
+5. 修并发改动留下的两个硬错误：`_props_cache` / `_props_err_log_t` 从未初始化
+   （第一条 RPC 失败必抛 AttributeError），`except` 分支里引用未定义变量
+   `pressed`。媒体属性读失败时沿用同一会话上一拍标题继续供数，不再整轮作废。
+6. 自动暂停找窗口时，可见窗口找不到就退到**隐藏主窗口**（网易云托盘化后
+   `IsWindowVisible` 为假，旧代码直接放弃，于是它一直在旁边出声）。
+7. `lyrics/fetch.py`：缓存被判「时间轴与曲目时长不符」时先留一份兜底；若各源
+   全军覆没（lrclib SSL 握手超时 + 国内源预算耗尽），用这份兜底显示，
+   满足「绝不整首歌没词」。日志补上末行/时长数字，不再只有一句结论。
+8. 测试卫生：新增 `conftest.py` 把 `DS_LOG_FILE` 指到临时文件，pytest 不再把
+   `stat: OSError: boom` 灌进用户日志。
+
+验收：pytest **237 passed**；`smoke_test.py` 全部通过；`build_exe.py` 重新打包
+（51.3 MB），`--selftest` rc=0，已停旧实例并启动新构建；真机日志确认
+「窗口标题源报『暂停』→ 不接管」，不再出现启动即顶 QQ 的错词。
+
+补充（同日 00:29）：
+9. 「保持上一拍画面等 SMTC 回来」加了上限 `TITLE_HOLD_MAX = 25s`：超过就落回
+   就绪只发一次 CLOSED（实测 00:26:06 生效），不会永远挂着上一首的歌词；
+   判过超时用负值哨兵，避免每秒重复发 CLOSED。
+10. 标题源被拦下的日志从 10s 节流转到 60s —— 暂停中的播放器窗口会长期挂着
+    标题，10s 一条一天能刷 8 千行，属于正常状态的噪音。
+
+验收：pytest 237 passed、smoke 全通过、audit 无新增违规；重新打包 51.3 MB、
+`--selftest` rc=0，最新构建已启动（PID 68456/19376）。
+
+第 24 轮（2026-12-14 11:02）
+1. 倍速播放补偿：SMTC 时间轴外推原来固定按 1.0x，`playback_rate` 现在读出来
+   传给 `TimelineTracker.observe(rate=...)`。QQ 音乐/网易云开 1.25x、1.5x 时，
+   歌词不会再越放越偏（这是「和歌词对不上」的一个独立成因）。
+2. 自动暂停选窗更稳：可见窗口也按标题长度挑主窗口，不再拿到 EnumWindows
+   顺序里的第一个 0 标题辅助窗就投 WM_APPCOMMAND（投了等于空放）。
+3. `--selftest` 改成 `os._exit` 硬退出：它建过 QApplication/COM/字体线程，
+   正常 sys.exit 时 PyInstaller 的 bootloader 父进程会一直等，实测留下一个
+   9MB 僵尸 exe 占着文件句柄；现在跑完零残留（实测「残留 selftest 进程数=0」）。
+4. 歌词「空档判坏」门槛从 max(28s,10%) 放宽到 max(38s,12%)：实测《七里香》
+   298.7s 的歌词在 129→162s 有 33s 纯伴奏空档，旧阈值每首歌都白打一轮接口、
+   回来还是同一份。38s 仍能抓住 61.4s 那种「只覆盖前段」的坏词。
+
+验收：pytest 237 passed、smoke 全部通过、audit 无新增违规；重新打包 51.3 MB、
+`--selftest` rc=0 且无残留；最新构建已启动，启动日志确认 SMTC 正常接管。
+
+第 25 轮（2026-12-14 11:20）
+1. LRCLIB 失败日志降噪：这个源长期「握手成功、读包超时」，以前每次打完整
+   traceback（几十行）把用户日志刷爆。现在一行摘要（异常类型+消息），完整栈
+   10 分钟只留一次。
+2. 「no candidate singer matches」连打两条：同一次加载 QQ / 网易云各算一遍
+   候选。加 30 秒同歌手去重，证据保留、不刷屏。
+3. 给新的空档门槛补回归测试：`test_audit_tolerates_33s_instrumental_gap_near_tail`
+   —— 298.7s 的歌 33s 长间奏必须放过、45s 真缺口必须判坏。
+
+验收：pytest **238 passed**；`bench_frame --frames 600` 三态 p50 均 ≤0.004ms、
+grab ≤1.25ms；最新构建（11:16 打包）已在跑，启动日志确认 SMTC 接管 electron
+会话、LRCLIB 纯歌名兜底也能命中（3 条）。
+
+补充：设置面板打开幂等（2026-12-14 11:22）
+`_show_settings_panel` 先判「面板已可见」——已开着就只 raise/activate 并直接
+返回，不再重复 show、也不再排一轮 0/120/400ms 的 Win32 兜底定时器。
+真机日志里同一次打开会出现两条「设置面板已打开」+ 两条原生兜底，说明有两个
+入口在同一次点击里各调了一次；幂等后第二个调用变成纯提前台。
+验收：pytest 238 passed、smoke 全通过；重新打包 51.3 MB、`--selftest` rc=0，
+最新构建已启动。
+
+第 26 轮（2026-12-14 11:40）
+1. `_singer_tokens` 重建：旧实现把分隔符换成空格后再 norm_text，而 norm_text
+   会把空白删净，`.split()` 永远只有一个词元 —— 「周杰伦 / 杨瑞代」变成
+   「周杰伦杨瑞代」，多歌手字段一个都匹配不上。现在按分隔符先切再归一；
+   英文名内部空格保留（否则 "Taylor Swift" 拆成 taylor 会误配 Taylor Lautner）。
+   补测试 `test_singer_tokens_split_multi_artist`（含 feat. 写法与反例）。
+2. 源冷却日志降噪：lrclib 不通时旧实现**每次失败**都记一条「连续失败 N 次，
+   冷却 600 秒」，一天 12 条一样的行。现在只在「进入冷却」那一刻记一次，
+   冷却期内继续失败静默（仍会缩短超时、继续尝试）。
+验收：pytest **239 passed**、smoke 全通过；重新打包 51.3 MB、`--selftest` rc=0，
+最新构建已启动（主进程 394MB）。
+
+第 27 轮（2026-12-14 12:13）—— 二次启动/单实例
+1. 真机发现：12:05 二次启动后日志写「本次启动退出」，但进程仍挂着一个 82MB、
+   标题「桌面歌词」的窗口在等点击 —— 是 `styled_message` 那个模态框把进程
+   钉住了。二次启动改成**只记日志直接退出**，不再弹框。
+2. 唤醒等待从 1.6s 放宽到 3.0s：旧实例偶发忙一拍时不再被误判「未响应」。
+3. 主线程心跳：`_on_frame` 里记录帧间隔，>6s 落一行「主线程停顿 X 秒」。
+   下次再出现「点图标没反应」时有证据能直接定位（12:05 那次旧实例 90s 没
+   消费唤醒/接管哨兵，但日志里完全空白）。
+4. 时间轴空档日志去重：一次加载里多个源都会报同一首歌的同一空档
+   （12:10 同秒两条 35.3s/35.6s）。30 秒内同一 (歌, 空档) 只记一次。
+
+验收：pytest 239 passed、smoke 全通过；重建 51.3 MB、`--selftest` rc=0；
+真机二次启动 before=…, after=… **进程数不变**，日志
+「已唤醒它的主窗口，本次启动退出」。最新构建已启动（主进程 411MB）。
+
+第 28 轮（2026-12-14 13:20）—— 多会话横跳与线程堆积（「播放和歌词对不上」的真根因）
+1. 真机复现：13:23 两个「醉里音乐」实例同时开着，SMTC 里两条会话都叫
+   `electron.exe`（《七里香》123s /《我怀念的》47s）。`_pick_session` 每拍按
+   「播放 > 音乐类 > 同源 > 新鲜度」重排，两条会话轮流当选，位置在 123/47
+   之间来回跳；日志表现为连续
+   「SMTC 会话切换: '<none>' -> 'electron.exe' … 复位歌词与基准」，
+   歌词被反复清空重取、时间轴反复重锚。
+   修法：`_pick_session` 增 `preferred`（上一拍的会话对象，WinRT 包装器可用
+   `==` 比底层对象）。**同一 AUMID 有多条会话时**粘住上一拍那条；不同 App
+   之间不粘（该换还是换）。只有「它没在播、另一条在播/更新鲜」才让位。
+   单会话时行为完全不变。
+2. 「一拍查不到会话」也要防抖：新增 `EMPTY_RESET_POLLS=3`，连续 3 拍都空才
+   清 `_session_id`/歌词，期间保持上一拍画面。换歌/起播瞬间 SMTC 会短暂
+   返回空列表，旧逻辑一拍就清、下一拍又接回来，同样造成反复复位。
+3. `_pick_session` 的「陈旧 >90s 就判空」对**当前挂着的会话**豁免：换歌瞬间
+   它的 last_updated_time 还是上一首的旧值，据此刻判空等于自毁。
+4. 同一 AUMID 多会话时记一条说明（10 分钟节流）：固定跟随其中一个，两个
+   实例同时出声是用户侧叠音，不是桌面歌词在发声。
+5. 歌词抓取合并（线程堆积）：`_start_fetch` 每次媒体事件都新开线程，单次
+   最长 18s（LRCLIB），而横跳时 4 秒触发 3 次；实测 12:31 进程 142 条线程、
+   界面 Not Responding。现在按 (歌名, 歌手, songId, 源偏好) 建槽：同曲重复
+   触发复用正在跑的那条，只把 req_id 更新到最新；槽 30s 未清视为线程已死，
+   允许重开；线程数 >80 时跳过本次抓取并记日志（安全阀）。
+6. 卡死取证：主线程 >20s 没出帧时，`_stall_watchdog` 把相关线程栈写进日志
+   （最多 12 条，60s 一次）。12:31 那次卡死只留下「日志停在半句」，以后能
+   直接看到卡在哪。
+7. 歌词对齐抽样：播放中每 60s 记一条「pos=… 行=…/… 行首=… 文本…」，
+   作为用户报「对不上」时的第一手证据。
+
+验收：pytest 239 passed、smoke 全通过（新增 [17d2] 同 AUMID 多会话粘性 +
+陈旧豁免用例）；重建 51.3 MB、`--selftest` rc=0；真机重启后 4 分钟日志
+位置单调 38.5→178.7、无 `<none>` 反复切换、无主线程停顿，进程 Responding、
+内存 347MB。
+
+第 29 轮（2026-12-14 13:52）—— 换歌风暴过滤（两个实例抢状态时每秒一首）
+1. 真机现场：播放器里重新起播后，日志 1~2 秒换一首（勇气/背对背拥抱/东风破/
+   搁浅…），位置反复回到 0.2~2.3s；13:53 进程 109 线程、CPU 116%、Not
+   Responding。根因是两个「醉里音乐」实例都在推 SMTC，界面被当成真实换歌。
+2. `_apply_media` 距上次换歌 <2s 判为风暴：只更新画面，把最新信息存
+   `_media_storm["pending"]`，重启 4s 定时器；风暴期间不抓词（10s 节流记
+   「换歌风暴：… 暂缓抓词」）。停稳 4s 后 `_flush_storm` 校验 pending 与
+   当前曲一致才 `_start_fetch`，记「换歌风暴结束，开始抓词」。
+3. `_start_fetch` 增空标题守卫（标题与歌手同时为空直接跳过，60s 节流），
+   不再出现 `歌词抓取复用进行中的请求（'' - ''）` 这种空槽。
+   smoke 新增 [18] 连发 5 次换歌只抓最后一首；空标题不建槽。
+
+第 30 轮（2026-12-14 14:35）—— 主窗口 CPU 139%→57%
+1. 真机剖析（新增 ui/paint_stats.py，`DS_PAINT_STATS=1` 启用，每 60s 按累计
+   耗时排序）：60fps 时
+   StageCover 17.7s/2266 帧(均 7.8ms) | StageBackdrop 9.3s(均 4.1ms) |
+   OverlayPaint 5.2s | TactileButton 4.7s | LyricsCanvas 4.1s | GlassPlayBar
+   1.5s。结论：主窗口在「正在播放」页把心跳提到 16ms，整页（舞台底色+宇宙
+   点阵+大封面+歌词）每秒重画 60 次；其中封面/底色是**静态内容**，白烧。
+   对照实验：`--mini`（不建主窗口）CPU 22.8%，关主窗口后 14.9%——主窗口
+   就是热点。
+2. 心跳 16ms → 33ms（30fps）：逐字波前每帧走 1/30 秒，肉眼仍连续，成本减半。
+3. StageCover 合成缓存：羽化投影+封套+黑胶按 (尺寸, DPR, 封面对象, 标题,
+   主色, 淡入进度) 缓存成 pixmap；命中时只做一次贴图。该块从 7.8ms/帧
+   降到未进前六。
+4. StageBackdrop 整帧缓存：底色 wash 已有缓存，宇宙点阵按 0.35rad/s 转，
+   改为相位按 ~6fps 分桶重画并缓存整帧（含圆角裁剪），命中只贴图；
+   4.1ms → 1.4ms。
+5. 验收：pytest 239 passed、smoke 全通过、bench_frame 播放态 grab
+   0.98/1.34/1.03ms；真机 60s 采样 CPU 57.3%、内存 426MB、32 线程、Responding；
+   日志「绘制统计」显示 OverlayPaint 8.9s/1127 帧、Canvas 2.9s、Backdrop
+   2.1s。歌词对齐样本 pos=19.1/行首 19.1、pos=115.0/行首 114.6。
+6. 叠音结论不变：SMTC 里两个 `electron.exe` 会话是用户同时开了两个「醉里
+   音乐」实例，两条音轨一起出声；桌面歌词自身不出声。现在固定跟随其中一条
+   并记录提示，关掉多余实例即可消失。
+
+第 31 轮（2026-12-14 15:10）—— 48 秒假死的真根因：EnumWindows 被播放器拖住
+1. 15:10 新包启动后出现 48.6s 主线程停顿（无截图操作）：stall watchdog 转储
+   线程栈显示 watcher 卡在 media/title_source.py::_top_level_titles → EnumWindows；
+   同一窗口 GlassButton 单帧 43.5s（paint 在等 user32 全局锁），日志随后自行
+   恢复，属暂时性阻塞。触发条件：播放器正狂换窗口/换歌，顶层窗口在枚举时被
+   创建或销毁。
+2. 根因不是取标题：`_window_text` 早已是 SendMessageTimeout(150ms) 带超时；
+   卡的是 EnumWindows 本身。而采集侧**每 0.12~0.5s 都轮询标题源**，即使
+   SMTC 正在正常供数、标题源毫无用途。
+3. 修法：`_external_probe(smtc_alive=…)` 在 SMTC 会话还活着（含 PAUSED / 刚断 8s 内）且标题源
+   未 engaged 时直接跳过标题源（返回 None）；SMTC 状态提前到 probe 之前
+   读一次并复用，省一次 RPC。SCAN_INTERVAL 1.0→2.0s；`poll()` 增加慢扫描
+   指数退避（>1.2s 记「标题源扫描异常缓慢」，1→2→4→8s），避免每拍撞同一
+   堵墙。
+4. 顺手把 media/watcher.py 自己两处 EnumWindows 里的 GetWindowTextW 换成
+   title_source 的超时版本（`_main_window`、`_queue_window`），同类冻结一并
+   拆掉。
+5. 退出让位也能卡死：15:21 restart.sig 触发后旧进程 Responding=False、十几
+   秒不退（新版本只能干等）。`_quit` 开头挂 `QTimer.singleShot(4000,
+   os._exit(0))` 硬兜底，保证接管 ≤4s。
+6. 「歌手全不匹配」日志补候选歌手串（最多 4 条），下次能直接看出是空歌手
+   还是英文艺名，不再只有结论。
+7. 多实例提示文案改为可执行：`检测到 N 个播放器实例同时出声：会叠成怪音、
+   歌词也会来回跳，请关掉多余的那个窗口`。
+8. 验收：pytest 240 passed（15:19、15:24 两轮）、smoke 全通过；15:15:53 新包
+   `--selftest rc=0`，15:16 启动后 3 分钟无停顿，歌词对齐 pos=234.7/行首
+   229.4（行 27/34），pos=294.8/行首 264.0（行 33/34）；绘制统计
+   OverlayPaint 9.8s/1037 帧、GlassButton 峰 1.7ms（43s 峰已消失）。
+9. 真机外部事实：15:11~15:12 每 8~20s 一次 `播放器上报回退 …按新位置硬对齐`
+   + `SMTC 会话切换 '<none>' → electron`，是播放器自身在反复重开曲目；桌面
+   歌词只跟随，不参与播放控制。用户侧若仍听到叠音，优先查是否还有第二个
+   「醉里音乐」窗口在放。
+
+
+第 32 轮（2026-12-14 15:27）—— 冻结复现：PAUSED 也会触发标题扫描
+1. 15:24 构建（只跳「PLAYING」）在 15:26 又冻：日志停在 15:26:08、Responding=False、
+   45s 不走帧。当时 SMTC 状态是 PAUSED（换歌瞬间），`_external_probe` 仍去扫标题，
+   EnumWindows 再次卡住。
+2. 语义改为 smtc_alive：只要 `session is not None` 或距上次看到会话 <8s，就跳过
+   标题源——PAUSED 也一样。标题源只在「SMTC 彻底没有」时兜底（播放器不支持系统
+   媒体控制/进程挂了）。
+3. `EMPTY_RESET_POLLS` 3→6（无会话分支每拍 1s）：换歌瞬间 Electron 常关会话几秒，
+   3 秒就清歌词会白抓一轮、画面闪；6 秒仍能在用户真停播后及时清空。
+4. 验证：pytest 240 passed；待新包真机跑 ≥5 分钟无「主线程停顿」。
+5. 新回归 tests/test_external_probe_guard.py：SMTC 活着（含 PAUSED）不扫标题、
+   彻底没了才扫、engaged 时继续扫。全量 pytest 243 passed。
+6. 字体下载超时：`urlopen(timeout=90)` 在网络被墙时会卡 5 分钟以上（smoke 实测卡在
+   `font mirror fallback`，faulthandler 栈在 fonts.py 的 retry sleep）。改为
+   timeout=15 + 单文件所有镜像总预算 25s，超时记「字体下载超时放弃」并抛错。
+7. 16:08 最终包：--selftest rc=0；启动后跑 ≥5 分钟无停顿复查中。
+
+## 第 34 轮（2026-12-14 22:35～23:10）：把「播放和歌词对不上」的最后两个根因挖出来
+
+### A. smoke 反复「静默消失」的真凶：`_quit()` 里的 4s 硬兜底
+
+症状：smoke 反复停在某个 check 之后——退出码 0、没有 traceback、日志半句断掉，
+看起来像卡死。曾误以为字体下载又挂住。
+
+诊断过程：`faulthandler.enable` 抓不到任何栈（进程是被 `os._exit` 正常带走的），
+但比对「最后一条 ok」与下一个 section header 之间只隔一条语句；再用
+`$p.WaitForExit` 拿到 `exit=0` —— 正常退出而不是崩溃（另有一次 0xC0000005，
+是同一处竞态的另一面）。
+
+根因：接管测试 `[22] takeover` 会主动调 `ov._on_frame()` → `_quit()`，而
+`_quit()` 第一件事就是 `QTimer.singleShot(4000, lambda: os._exit(0))`。测试进程
+继续跑，几秒后某次 `processEvents()` 把这个定时器点着，整个 smoke 直接死掉。
+
+修复：
+1. `_quit()` 的硬兜底受 `DS_NO_HARD_EXIT` 控制，`smoke_test.py` 在导入前置 `1`。
+2. 新回归 `tests/test_quit_hard_exit.py`：默认仍排 4000ms 兜底；`1/true/yes`
+   一律不排；并断言 smoke 自己置了位。
+3. smoke 全量 20s 跑完、`全部通过`；pytest 248 passed。
+
+### B. 探针直读 SMTC，看清「一秒换一首歌」
+
+`.tmp/probe_sessions_live.py`（winrt，2s 一轮）在真机上抓到：
+
+```
+--- 22:51:24    electron.exe 晴天    周杰伦  5.3  PLAYING
+                electron.exe 简单爱  周杰伦  1.0  PLAYING
+--- 22:51:28    electron.exe 晴天    周杰伦  9.3  PLAYING
+                electron.exe 晴天    周杰伦  0.4  PLAYING
+```
+
+用户只开了「醉里音乐」，但 SMTC 里有两条同 AUMID 会话：一条稳定放《晴天》
+（位置 3.6→5.3→7.2 严格 1:1），另一条 **每秒换一首、位置永远 0~3s**（搁浅
+3.6 → 简单爱 1.0 → 富士山下 0.0 → 晴天 0.4 → 东风破 1.0 …）。后者时间线
+永远「最新鲜」，按 `score_session` 的新鲜度每拍都赢 → 界面一秒换一首歌、
+位置反复回 0，日志里 48 条「换歌风暴」。这就是用户说的「播放和歌词对不上」。
+
+修复（三层）：
+1. `_pick_session(..., expect_pos=…)`：先算「本机外推到哪」，再在候选里挑
+   位置接得上的（`|pos - expect| ≤ 6s` 且 PLAYING，取最近的一条）。真换歌时
+   对方位置同样接近，或干脆找不到连续候选，规则自动失效，不挡正常切换。
+2. 主循环维护 `_last_pos_val/_last_pos_mono`：只接受「不往回退」的采样；
+   单源下的回退（真 seek / 重播）仍然认——判据是 `multi_instance_count < 2`。
+3. `ui/overlay_session.py`：`multi_instance_count ≥ 2` 期间的「上报回退」
+   一律忽略并继续外推（只记一条「多实例在播：忽略上报回退」），不再硬对齐。
+
+真机验证（23:06 起，新包）：75 秒内 风暴=0、会话切换=2、回退=1；
+`歌词对齐: pos=67.8 行=15/55 行首=66.7 '一世一生这肤浅对白'` —— 位置与行首
+严格同步。
+
+### C. 「中文歌配一整篇英文词」：文种否决
+
+23:00 真机出现 `but i'm feeling that i w…`（19 行，英文）却配着周杰伦的歌，
+来自「歌手全不匹配 → 纯歌名兜底」。新增 `_looks_other_language()`：标题含中文
+而歌词里拉丁字母 >40、中文字符占比 <10% → `score_lyrics` 扣 70（比错配的 -60
+更硬）。只判这一向：反过来（英文标题 + 中文词）在国内源里很常见（外文歌的中文
+版/官方译词），罚它会误伤。
+
+### D. 翻唱条目「原唱：X」也算歌手命中
+
+22:36 真机：搜「七里香 周杰伦」头部全是 `七里香(原唱：周杰伦)` 这类翻唱条目，
+singer 字段写的是翻唱者（孙颖/沈幼楚/张晴…），于是整批被判「歌手全不匹配」，
+退回纯歌名猜测，同名不同版的时间轴跟着错。新增 `_original_artist_hint()`，
+`singer_ok()` 与 `_gather_sources` 的错配投票都认它。
+
+同时把 `version_tags` 的 `inst` 扩到 钢琴版/钢琴曲/piano ver/八音盒/吉他版/古筝版，
+`cover` 扩到 女声版/男声版/童声版/合唱版（换人重唱＝时间轴多半重新演绎）；
+`_match_candidates.rank()` 的版本分组改为取负号（外层是 `reverse=True`）。
+
+### E. 46 秒「主线程停顿」与 12 条重复抓词线程
+
+23:18 真机：`主线程停顿 46.1s（曲目=富士山下）`，同时段日志只有 LRCLIB/QQ/酷狗
+各自超时。stall.log 里 12 条 worker 全卡在 `_lrclib_get_via_ips` 的
+`_lrclib_ip_lock` 上（每个 6s 超时串行排队），而 `_fetch_slots` 把「30s 未清」
+判成线程已死 → 同一首歌又起一条 → 越积越多。
+
+修：
+1. `_lrclib_get_via_ips` 的锁改成 `acquire(timeout=1.5)`，拿不到立刻跳过本轮
+   LRCLIB（已经有一条线程在慢慢试 IP 了，排队只是把 6s 乘起来）。
+2. `_fetch_slots` 的判死阈值 30s → 90s（实测单首最坏 46s，30s 会自我放大）。
+3. 日志全部改成「入队即返回」：`app/env.py` 用 `queue.Queue(4000)` + `log-writer`
+   线程写盘，队列满宁可丢；`flush_log()` 给测试/退出用。原来一把全局锁包着
+   open/write，任何一条线程被 AV 卡住，UI 线程就跟着排队。
+4. stall.log 单独落盘（`%APPDATA%\Desktop-sing\stall.log`，不经 log 通道），
+   主线程栈永远排第一条（23:19 那次被 `out[:16]` 截掉了），并带 `阶段=`。
+   `env.set_phase()` 在 paintEvent 里写「paint:样式」，卡死时能直接看出发生在哪。
+5. 假死硬恢复：主线程 ≥90s 无帧 → 先拉起 `watchdog.exe --watch-pid <pid>`，
+   再 `os._exit(3)`，由守护进程 3s 后重拉。阈值一开始设 45s，结果 23:18 那次
+   46s 自己恢复了，等于把好好的实例杀了 —— 改 90s。
+
+---
+
+## 第 35 轮（2026-12-14 23:35–00:05）自检退出竞态根治 + 打包门禁工具
+
+现象：`dist\Desktop-sing-v2.1.3.exe --selftest` 时不时「日志里没有 PASS、退出码却是 0」，
+或者反过来「PASS 已写、退出码 0xC0000005 / 0xC0000409」。发布验收每次都要重跑碰运气。
+
+定位手段：自检路径挂 `faulthandler.enable(all_threads=True)`，把崩溃现场落到
+`%TEMP%\desktop-lyrics-selftest-fault.log`。抓到两条真因：
+
+1. **PASS 丢失是异步日志的锅**：`os._exit` 不看日志队列，最后几行（含 PASS）还在
+   `queue.Queue` 里就被杀了。修：退出前排 `flush_log(3.0)`。
+2. **自检把 WinRT 探针跑在 Qt 主线程**：QApplication 已把主线程初始化成 STA 公寓，
+   而 `MediaManager` / session 是在别处创建的敏捷对象，主线程上 await 偶发
+   `RPC_E_WRONG_THREAD`（0x8001010e，faulthandler 现场停在 `asyncio.run(_probe())`），
+   随后进程以 0xC0000005 结束。修：探针挪进独立线程（和生产采集线程同一条路径），
+   超时 30s，异常透传。
+3. 顺手加固：`_AudioProbe._call` 的 `WINFUNCTYPE` 原型按签名缓存住（原来每次现建，
+   被 GC 就释放 thunk）；`_AudioProbe.stop_all()` 供退出前停探针线程。
+
+残留：即使改用 `_hard_exit`（`TerminateProcess(GetCurrentProcess())`，跳过 CRT/DllMain），
+仍有约 1/10 的概率在终止瞬间被记成 0xC0000005 —— faulthandler 显示现场的当前线程
+就停在 `_hard_exit` 里，属于「杀一个还有活线程在 COM 里的进程」的系统行为，
+不影响日志结论。因此新增 `tools/selftest_exe.py` 作为正式门禁：**以日志里最后一条
+`[selftest] PASS` 为准**，退出码只打印、不判定（非预期码会标出来）。
+
+验收：`pytest` 248 passed；`tools\selftest_exe.py --repeat 12` → 12/12 通过；
+真机 100s 采样：换歌风暴 0、主线程停顿 0、上报回退 0、全部源无结果 0，
+`歌词对齐 pos=137.8 行首=137.7`（严格同步）。
+
+---
+
+## 第 36 轮（2026-12-15 00:05–00:25）绘制热点、换歌抖动抑制、多实例计数
+
+### A. 卡拉OK 绘制 9.6ms → 5.6~6.0ms/帧
+`ui/overlay_styles.py::_draw_karaoke` 每帧对每个字做两件白活：
+1. `fm.horizontalAdvance(text[:k])` 求字起点 —— O(n²) 前缀测量，20 字就是 20 次整形；
+2. `tr.map(glyph_path(font, ch))` —— 每帧给每个字分配一个新的 QPainterPath。
+改成 `_adv_prefix()`（按 (文本, 字体) 缓存逐字起点数组）与 `_mapped_glyph()`
+（按 字+量化变换 0.1px/0.1°/0.01 倍 缓存映射结果，上限 900 条）。默认样式下
+一帧只有当前那个字在变，其余 19 个字直接命中。
+
+实测（`DS_PAINT_STATS=1`，60 秒一报）：
+`overlay_paint 12.5s/1310帧(均9.6)` → `6.4~8.2s/1160~1356帧(均5.6~6.0)`。
+
+### B. 换歌抖动抑制（CHURN_HOLD=2.5s）
+真机 00:07 抓到醉里音乐在 SMTC 里每 2 秒换一首、位置永远是 0~3s
+（稻香→夜曲→发如雪→东风破→菊花台→七里香），界面跟着每秒换标题。
+新增纯函数 `_churn_gate()` + 计数 `_churn_hits`：
+· 首次识别立刻落地；
+· 上一首显示已 ≥2.5s 且没在连换 → 正常换歌，立刻切（不拖慢用户点下一首）；
+· 短时间连换两种以上 → 谁都不许落地，必须新曲目自己稳够 2.5s；
+· 被压住时记一条「换歌过快：… 先不切显示」，5 秒节流。
+新增 `tests/test_churn_gate.py`（5 条）。
+
+### C. 多实例计数在「对象粘性」分支被跳过
+`_pick_session` 的 early return（上一拍会话还活着就继续用它）直接返回，
+把末尾那段「同一 AUMID 有多条会话」的计数与提示全跳过了 ——
+2026-12-15 00:16 实测两个醉里音乐窗口同时在播，`multi_instance_count` 仍是 0，
+界面不提示叠音，`overlay_session` 里靠这个计数的「忽略上报回退」也一起失效。
+修：抽出 `_note_multi(best)`，两条返回路径都记。
+
+验收：`pytest` **253 passed**；`tools\selftest_exe.py --repeat 2` 2/2；
+真机 00:19:06 `pos=108.6 行首=107.8`、00:20:06 `pos=168.6 行首=166.0`
+（相隔 60s、位置 +60.0s，单曲连续、零风暴、零停顿）。
+
+## 第 37 轮（2026-12-15 00:05 ~ 12-16 09:58）：绘制缓存 + 假回退识别
+
+### A. 玻璃卡片 / 黑胶盘体整层缓存
+`_paint_glass` 每帧重画渐变卡面+描边+封面 → 抽 `_paint_glass_background()` / `_glass_bg_cached()`，
+按 pill 几何/bg_color/accent/cover 缓存键 → QPixmap（setDevicePixelRatio），每帧只贴图。
+`_draw_vinyl` 盘身/唱纹/光泽带/外缘高光 → `_vinyl_base_cached(r)`，只旋转中心封面标签。
+新增离屏基准 `.tmp/render_styles.py`（输出 `.tmp/shots/style_*.png` 5 张）：
+native 2.87 / glass 2.16 / ios 0.93 / vinyl 3.12 / spotify 0.86 ms/帧（vinyl 3.81→3.12，glass 2.26→2.16）。
+真机 `DS_PAINT_STATS=1`：overlay 5.0~5.4 ms/帧（此前 9.6）。
+
+### B. 「上报位置反复归零」不再把歌词拽回开头
+00:27~00:28 无人操作时同一条 electron 会话偶发把位置 15.2→0.0、92.4→0.2 各报一次，
+随后又正常前进（2 分钟内同曲第 2 次起、pos≤3 且上拍 ≥20s 视为播放器循环重报）。
+`ui/overlay_session.py` 新增 `_rewind_is_loop(pos, now)` / `_note_rewind(pos, now)`：
+回退分支 = 多实例≥2 忽略 → 循环重报忽略（继续本机时钟外推）→ 否则硬对齐并计数。
+`_apply_media` 初始化 `_rewind_key/_rewind_ts/_rewind_count/_loop_rewind_logged`；
+smoke 测试用精简对象 → 全部改用 getattr 兜底。
+
+## 第 38 轮（2026-12-16 09:58 ~ 10:25）：主线程 47~50s 假死真因 = 制作名单正则灾难回溯
+
+### A. `media/title_source.py` 第 275 行 `log(...)` 未导入 → NameError
+`_external_poll` 每次都抛 `poll error: NameError: name 'log' is not defined`。
+修：顶部补 `from app.env import log`（app/env.py 不 import title_source，无循环）。
+
+### B. 假死真因定位（DS_STALL_DUMP 诊断 + 真机复现）
+昨夜到今早的 5 次「主线程停顿 47.7~55s」+ 今早 10:01:59 之后整进程冻死 5 分钟：
+进程单线程烧 CPU ~100%（`Threads` 里一条线程 Running 315s）、日志全停、连 stall-watchdog
+（纯 Python 线程）都拿不到 GIL、Responding=False —— 典型「某线程死抱 GIL」。
+给 `_on_frame` 加诊断开关 `DS_STALL_DUMP=1`：每 2s 重新武装 `faulthandler.dump_traceback_later(6s, repeat)`，
+它走 C 线程**不需要 GIL**，卡死时每 6s 把所有线程 Python 栈写进 `faulthandler-stall.log`。
+复现脚本 `.tmp/repro_fetch.py` 跑 `fetch_lyrics('富士山下','陈奕迅', 260)` → 卡住；
+faulthandler 采样 3 次都指向：`lyrics/fetch.py:675 is_info_line → _CREDIT_PAT.search(t)`。
+
+真凶：`_CREDIT_PAT` 原第三段 `(?:\s*[A-Za-z.&'\-() /|]+)*\s*[:：]` 是嵌套量词（空格既属 \s* 又属字符类），
+网易云 65766《富士山下》YRC 尾部英文名单行（无冒号）上灾难回溯，实测：
+· `Recorded at aroom studio & seewisehk,` → **44.7 秒**
+· `Strings Arranged & Conducted by 陈珀` → **5.6 秒**
+· `Mixed by Simon Li at nOiz` → 0.13 秒
+worker 占着 GIL 几十秒 → 主线程 `_on_frame` 拿不到 GIL → 47~50s 停帧；
+10:01:59 那次重试换到另一候选，名单行更长 → 直接几分钟不恢复。
+
+修复：`_CREDIT_PAT` 换成手写线性判定 `_credit_line_like(t)`：
+角色前缀（各候选各 compile，逐个 match）× 后缀可达位置 DP（set 去重）× 尾部
+`^[A-Za-z.&'\-() /|\s]*[:：]` 或只有空白；保留 `_CREDIT_PAT.search()` 兼容对象。
+实测 `parse_yrc`（65766 整份 YRC）**0.002s**（此前 44.7s+），新回归 `tests/test_credit_line_linear.py`
+17 条（真机名单行 15 行 <0.5s、爆炸形状、13 条语义、与旧正则 20 条短样本逐一对照）。
+
+### C. 验收（本轮）
+- `pytest` **270 passed**（253 + 17）
+- 重建 `dist\Desktop-sing-v2.1.3.exe`（10:16:44，53,835,242 B），`selftest_exe.py --repeat 3` **3/3**
+- 真机 10:17:09 启动（PID 37620/38064），83 秒内：无 `poll error`、无「主线程停顿」、Responding=True
+- `.tmp/repro_fetch.py` 同一首富士山下：**0.61s** 拿回 69 行（此前 5 分钟不返回）
+- `faulthandler-stall.log` 保持 0 字节（诊断只在真卡死时才落盘）
+## 第 39 轮（2026-12-16 10:25 ~ 11:10）：修复后的浸泡验证 + 防回溯 fuzz 锁死
+
+### A. 浸泡（修复后真机连续运行）
+- 10:17:09 ~ 10:30:15（13 分钟，自动放歌 晴天/七里香等并换歌）：无「主线程停顿」、无 poll error、
+  无「全部源均无结果」、无「上报位置反复归零」，`faulthandler-stall.log` 始终 0 字节，
+  `stall.log` 未被写入（最后写入还是 10:10 旧实例）。13:00 时用户关闭了应用（config 10:30:19 落盘）。
+- 11:04:54 重新启动（PID 12720/35664，带 `DS_STALL_DUMP=1`），11:05:28 起放《晴天》：
+  pos=20.1→40.3→60.2→60.6 行=8/55 行首=58.6，严格 1:1 前进，无停顿。
+
+### B. 全缓存歌词 + fuzz 压力
+- `%APPDATA%\Desktop-sing\cache\*.json` 9 个文件 403 行歌词全跑 `is_info_line`：总耗时 0.010s，最慢一条 0.4ms。
+- `tests/test_credit_line_linear.py` 增加 `test_random_credit_shapes_fuzz_never_blows_up`：
+  4000 条随机「角色词+英文词+空格/标点」拼接行，整体 < 0.5s（实测 0.07s，最慢 0.6ms）；该文件 18 passed。
+
+### C. 视觉回归（离屏，无实机截屏）
+- `tools/ui_snapshot.py r39` 输出 16 张（ink_dark / celadon_light × now/now_small/settings/playlist/report/report_empty/welcome/message），
+  抽检 ink_dark_now.png（黑胶 + 卡拉 OK 高亮 + 右侧队列）与 celadon_light_settings.png（霜白设置页）排版/对比度正常，无错位。
+## 第 40 轮（2026-12-16 上午）：待机态玻璃胶囊文案压封面 / 副标题被裁（用户截图「显示异常」）
+
+### A. 现象与定位（用户截图 clipboard 1d93eff6）
+待机态（`not self.song`）的玻璃胶囊：左侧砖红/蓝渐变封面占位方块（♪）盖住「桌面歌词已就绪」的「桌」字，
+副标题「播放音乐即可显示歌词 · Play music to show lyrics」从封面下穿过、右端「lyrics」被胶囊边缘裁掉。
+离屏重渲（`.tmp/render_idle.py`，5 样式待机态）确认：**只有 glass 有问题**，native/ios/spotify/vinyl 待机均正常。
+根因两条：
+1. `ui/overlay_layout.py::_pill_size_core` 待机 glass 固定返回 `_px(330), _px(78)`——330 宽里扣掉
+   margin 28×2 + PAD_L 16 + COVER 72 + GAP 14 + PAD_R 20 后文字区只剩 208px；而 13px 副标题实测
+   `horizontalAdvance = 298px`（标题 22px 为 154px），几何上根本放不下。
+2. `ui/overlay_styles.py::_paint_waiting` 把标题/副标题 `AlignCenter` 在整条 `pill` 上，而
+   `_paint_glass_background` 在 `show_cover` 时已在左侧 `m + PAD_L` 处画了 72×72 封面占位方块
+   （且待机占位是渐变色块+♪，比播放态真封面更显眼），于是文字直接叠在方块上。
+
+### B. 修复
+- `ui/overlay_layout.py::_pill_size_core` glass 待机分支：宽度改为按待机文案实测
+  `2*m + PAD_L + (COVER+GAP if show_cover) + max(adv(标题@22px), adv(副标题@13px)) + PAD_R`，高度仍 `_px(78)`。
+  zh-CN + show_cover 时 330 → **476**；show_cover=False → 390；font_scale 1.3 → 612×101。仍受 `_pill_size` 夹屏约束。
+- `ui/overlay_styles.py`：新增 `_waiting_text_rect(pill)`——水平起点 = `m + PAD_L (+ COVER + GAP if show_cover)`，
+  终点 = `pill.right() - PAD_R`，与播放态共用同一套内边距；`_paint_waiting` 改为在文字区内居中绘制。
+- 同文件 `_paint_waiting` 纵向排版：原来写死 `adjusted(0,10,0,-26)` / `adjusted(0,34,0,-6)` 只在 78 高下成立，
+  font_scale 1.3（101 高）时两行矩形互相压住（离屏 `fs13` 复现）。改为按 `QFontMetrics` 的
+  `fm_t.height() + _px(2) + fm_s.height()` 垂直居中（再上提 `_px(2)` 对齐封面中心 -4）。
+- 副标题绘制加 `fm_s.elidedText(_ws, Qt.ElideRight, box.width())` 兜底，仅在窄屏把胶囊夹窄时才会触发省略号。
+- 新增回归 `tests/test_idle_bar_layout.py`（6 条）：cover True/False × font_scale 1.0/1.3 胶囊宽度够放文案、
+  文字区起点在封面右侧、两行高度不超胶囊高。
+
+### C. 验收
+- 离屏核对 `.tmp/render_idle2.py`：zh-CN × {cover 开/关} × {fs 1.0/1.3}（zh-TW/en/ja 同表）几何全部 OK，
+  渲染图 `.tmp/shots/idle_glass_zhCN_cov1_fs10.png`（封面在位、标题居中于右侧文字区、副标题完整）、
+  `..._cov1_fs13.png`（1.3× 两行不叠）、`..._cov0_fs10.png` 正常。
+- `pytest -q` 全量 **277 passed**（270 + 6 新 + 1）。
+- 重建 `dist\Desktop-sing-v2.1.3.exe` 并重启真机（见下）。

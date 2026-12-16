@@ -34,18 +34,18 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from ui import tints
 from ui_glass import qcolor
 
-# 「减少动态效果」开关（跟随 Windows 设置，由 ThemeManager 同步）。
-# 自绘动画都要读它：呼吸、星空漂移、流光、点阵加载在 RM 下静止。
+# 「减少动态效果」开关已移除：动效永远开启（项目硬约束）。
+# 仍保留 set_reduce_motion/reduce_motion 两个接口，避免旧调用点报错。
 _REDUCE_MOTION = False
 
 
 def set_reduce_motion(on: bool) -> None:
-    global _REDUCE_MOTION
-    _REDUCE_MOTION = bool(on)
+    """兼容旧接口：忽略设置，动效不因系统/旧配置关闭。"""
+    return
 
 
 def reduce_motion() -> bool:
-    return _REDUCE_MOTION
+    return False
 
 # 两个焦点的轨道参数，排序与数值取自 ai-generating 的 orbs 定义。
 _ORBS = (
@@ -339,6 +339,33 @@ def _paint_sleeve_caption(p: QPainter, sleeve: QRectF, title: str, artist: str,
     inner_w = sleeve.width() - pad * 2
     title = (title or "").strip()
     artist = (artist or "").strip()
+    # 小封套（<170px）放不下「歌手 / 歌名 / 页脚」三段：字号缩到 10px 仍会
+    # 溢到封套外。但整块退回一个音符又等于一张白纸 —— 1600×1000 窗口下
+    # 封面 281px、封套只有 163px，正好落进这一档，空封面就变成一块空白。
+    # 改成「一个轻音符 + 单行歌名」，仍像一张唱片，而不是占位色块。
+    if sleeve.width() < 170:
+        tiny = sleeve.width() < 110
+        cx = sleeve.center().x()
+        side = sleeve.width() * (0.34 if tiny else 0.20)
+        note_y = (sleeve.center().y() - side * 0.55 if tiny
+                  else sleeve.top() + sleeve.height() * 0.26)
+        _note_glyph(p, QRectF(cx - side / 2, note_y, side, side * 1.15),
+                    tints.with_alpha(QColor(muted_color), 66))
+        # 封套只有 75px 时，单行歌名连四个字都排不下（只能出「睡前别…」），
+        # 而封套右边就是大号曲名。这里只留音符，不做重复又必然截断的排版。
+        if tiny or not title:
+            return
+        pad_s = max(10.0, sleeve.width() * 0.10)
+        t_font = QFont(font_family, max(9, int(sleeve.width() * 0.085)))
+        t_font.setBold(True)
+        p.setFont(t_font)
+        p.setPen(QColor(text_color))
+        fm = p.fontMetrics()
+        box = QRectF(sleeve.left() + pad_s, sleeve.bottom() - pad_s - 30.0,
+                     sleeve.width() - pad_s * 2, 30.0)
+        p.drawText(box, Qt.AlignHCenter | Qt.AlignBottom,
+                   fm.elidedText(title, Qt.ElideRight, int(box.width())))
+        return
     if not title and not artist:
         # 连歌名都没有时只留一个很轻的音符，别再堆排版
         side = sleeve.width() * 0.26
@@ -361,8 +388,10 @@ def _paint_sleeve_caption(p: QPainter, sleeve: QRectF, title: str, artist: str,
     title_bottom = foot_rect.top() - 10.0
     if title:
         # 长歌名按可用宽度自动缩字号，最多两行
-        size = int(max(13, min(26, sleeve.width() * 0.075)))
-        while size > 12:
+        # 封套只有 200px 时，13px 起的字号会把歌名顶出封套、压到歌手行上；
+        # 下限放到 10px，循环也就有了真正能缩的余地。
+        size = int(max(10, min(26, sleeve.width() * 0.075)))
+        while size > 9:
             t_font = QFont(font_family, size)
             t_font.setBold(True)
             p.setFont(t_font)

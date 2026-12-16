@@ -25,7 +25,8 @@ _tmp = tempfile.TemporaryDirectory(prefix="desktop-sing-player-test-")
 os.environ["DESKTOP_SING_LISTEN_PATH"] = os.path.join(_tmp.name, "listening.json")
 
 import lyrics_overlay as L  # noqa: E402
-import lyrics_view as V  # noqa: E402
+import lyrics_view as V
+import ui.playlist_page as PP  # noqa: E402
 import playlists.fetch as PF  # noqa: E402
 from app.lyrics_service import LyricsService  # noqa: E402
 from PySide6.QtWidgets import QApplication, QSlider, QWidget  # noqa: E402
@@ -310,7 +311,8 @@ check("QQ 歌单导入请求公开 API 且不取音频",
 
 original_loader = V._load_playlist_tracks
 qq_thread_calls = []
-V._load_playlist_tracks = lambda url: qq_thread_calls.append(url) or qq_tracks
+V._load_playlist_tracks = PP._load_playlist_tracks = (
+    lambda url: qq_thread_calls.append(url) or qq_tracks)
 qq_results = []
 qq_failures = []
 qq_thread = V.PlaylistFetchThread(
@@ -320,7 +322,7 @@ qq_thread.failed.connect(qq_failures.append)
 try:
     qq_thread.run()
 finally:
-    V._load_playlist_tracks = original_loader
+    V._load_playlist_tracks = PP._load_playlist_tracks = original_loader
 app.processEvents()
 check("QQ 短链导入线程可完成",
       qq_results == [qq_tracks] and not qq_failures
@@ -660,7 +662,7 @@ class _FakeFetchThread:
 
 original_thread = V.PlaylistFetchThread
 playlist_page = V.PlaylistPage(L._tr)
-V.PlaylistFetchThread = _FakeFetchThread
+V.PlaylistFetchThread = PP.PlaylistFetchThread = _FakeFetchThread
 try:
     for _kind, _url in (
             ("netease", "https://music.163.com/#/playlist?id=3778678"),
@@ -685,7 +687,7 @@ try:
           == "https://music.migu.cn/v3/music/playlist/115481041",
           (playlist_page._state, playlist_page.error.text()))
 finally:
-    V.PlaylistFetchThread = original_thread
+    V.PlaylistFetchThread = PP.PlaylistFetchThread = original_thread
     playlist_page.deleteLater()
 
 

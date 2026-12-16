@@ -142,6 +142,29 @@ def draw_media_glyph(p: QPainter, kind: str, r: QRectF, color: QColor):
             p.drawRoundedRect(QRectF(x, base_y - u * hgt, bw, u * hgt),
                               bw / 2.0, bw / 2.0)
             x += bw + gap
+    elif kind == "profile":    # 我的：圆头 + 肩部圆弧
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(col, max(1.2, u * 0.24), Qt.SolidLine, Qt.RoundCap))
+        p.drawEllipse(QPointF(cx, cy - u * 0.45), u * 0.52, u * 0.52)
+        p.drawArc(QRectF(cx - u * 0.95, cy + u * 0.05, u * 1.90, u * 1.55),
+                  0, 180 * 16)
+        p.setPen(Qt.NoPen)
+    elif kind == "library":    # 音乐库：三张叠放的唱片卡
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(col, max(1.1, u * 0.20), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        for offset in (0.0, 0.22, 0.44):
+            p.drawRoundedRect(
+                QRectF(cx - u * 0.82 + offset * u, cy - u * 0.92 + offset * u * 0.36,
+                       u * 1.30, u * 1.02),
+                u * 0.18, u * 0.18)
+    elif kind == "queue":      # 播放队列：三横线 + 小播放三角
+        p.setPen(QPen(col, max(1.2, u * 0.22), Qt.SolidLine, Qt.RoundCap))
+        for i in range(3):
+            y = cy - u * 0.75 + i * u * 0.62
+            p.drawLine(QPointF(cx - u * 0.95, y), QPointF(cx + u * 0.30, y))
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        filled(_round_tri(cx + u * 0.72, cy + u * 0.10, u * 0.36, u * 0.26, 1))
     elif kind == "expand":     # 沉浸：四个角的框角。画成叉会被读成「关闭」(实测)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(col, max(1.2, u * 0.24), Qt.SolidLine, Qt.RoundCap))
@@ -180,6 +203,16 @@ def draw_media_glyph(p: QPainter, kind: str, r: QRectF, color: QColor):
         p.rotate(38)
         filled(tri)
         p.restore()
+    elif kind == "locate":     # 定位准星：圆环 + 四向短刻度 + 圆心点
+        p.setPen(QPen(col, max(1.3, u * 0.22), Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(cx, cy), u * 0.62, u * 0.62)
+        for dx, dy in ((0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)):
+            p.drawLine(QPointF(cx + dx * u * 0.86, cy + dy * u * 0.86),
+                       QPointF(cx + dx * u * 1.16, cy + dy * u * 1.16))
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(QPointF(cx, cy), u * 0.20, u * 0.20)
     elif kind == "quit":       # 电源符号：顶部留缺口的圆环 + 中间竖条
         p.setPen(QPen(col, max(1.4, u * 0.26), Qt.SolidLine, Qt.RoundCap))
         p.setBrush(Qt.NoBrush)

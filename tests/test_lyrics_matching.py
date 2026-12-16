@@ -108,8 +108,85 @@ def test_audit_flags_long_middle_gap():
     assert _audit(100, lines)[0] is True
 
 
+def test_singer_tokens_split_multi_artist():
+    """多歌手字段必须拆开：旧实现先替换空格再 norm_text，空格被删净后只剩一个词元。"""
+    assert F._singer_tokens("周杰伦 / 杨瑞代") == {"周杰伦", "杨瑞代"}
+    assert F._singer_matches("周杰伦", "周杰伦 / 杨瑞代") is True
+    assert F._singer_matches("周杰伦", "费玉清 feat. 周杰伦") is True
+    assert F._singer_tokens("Taylor Swift") == {"taylorswift"}
+    assert F._singer_matches("Taylor Swift", "Taylor Lautner") is False
+
+
+def test_singer_alias_matches_english_name():
+    """海外源把歌手写成英文名时，中文名也必须认得出同一人。
+
+    实机日志反复出现 `no candidate singer matches '周杰伦'`：LRCLIB 侧是
+    Jay Chou，纯词元匹配判不出来，只能退化成纯歌名匹配，容易选到同名
+    Live/翻唱版，时间轴跟着错。别名表就是为这条链路补的。
+    """
+    assert F._singer_matches("周杰伦", "Jay Chou") is True
+    assert F._singer_matches("陈奕迅", "Eason Chan") is True
+    assert F._singer_matches("邓紫棋", "G.E.M.") is True
+    assert F._singer_matches("周深", "Charlie Zhou") is True
+    # 不能因为表里有 jay 就把不相干的 Jay 系歌手放进来
+    assert F._singer_matches("周杰伦", "Jay Sean") is False
+    assert F._singer_matches("周杰伦", "Jay Park") is False
+
+
 def test_audit_tolerates_legit_25s_instrumental_gap():
     """226.7s 的歌在 100.0→125.8 有 25.8s 间奏空档，不能误判成坏词。"""
     times = list(range(0, 96, 6)) + [100.0, 125.8] + list(range(128, 227, 6))
     lines = [[t, "l%d" % i] for i, t in enumerate(times)]
     assert _audit(226.7, lines)[0] is False
+
+
+def test_audit_tolerates_33s_instrumental_gap_near_tail():
+    """实测《七里香》298.7s：129→162s 有 33s 纯伴奏空档，末行 264s。
+
+    旧门槛 max(28s, 10%)=29.9s 会判坏，每首歌白打一轮接口、回来还是同一份。
+    2026-12-14 放宽到 max(38s, 12%)=38s 后必须放过。
+    """
+    times = list(range(0, 130, 6)) + [129.0, 162.0] + list(range(165, 265, 6))
+    lines = [[t, "l%d" % i] for i, t in enumerate(times)]
+    assert _audit(298.7, lines)[0] is False
+    # 仍要抓住更明显的「只覆盖前段」：同样时长下 45s 空档必须判坏
+    bad_times = list(range(0, 130, 6)) + [129.0, 174.0] + list(range(177, 265, 6))
+    assert _audit(298.7, [[t, "x"] for t in bad_times])[0] is True
+
+
+def test_original_artist_hint_counts_as_singer_match():
+    """翻唱条目把「原唱：周杰伦」写在歌名里 → 不该被当成错配淘汰。
+
+    2026-12-14 22:36 实测：搜「七里香 周杰伦」，网易云/QQ 前几名全是
+    `七里香(原唱：周杰伦)` / `搁浅(原唱：周杰伦)` 这类翻唱条目，singer 字段
+    写的是翻唱者（孙颖、沈幼楚…），于是整批被判「歌手全不匹配」，退回纯歌名
+    猜测，同名不同版的时间轴跟着错 —— 用户看到的就是「歌词和播放对不上」。
+    """
+    assert F._original_artist_hint("七里香(原唱：周杰伦)") == "周杰伦"
+    assert F._original_artist_hint("搁浅（原唱: 周杰伦）") == "周杰伦"
+    assert F._original_artist_hint("七里香") == ""
+
+    cands = [
+        {"name": "七里香(原唱：周杰伦)", "singer": "孙颖 (SunYing)",
+         "duration": 298.0},
+        {"name": "七里香(DJ版)", "singer": "DJ阿智", "duration": 300.0},
+    ]
+    picked = F._match_candidates(cands, "七里香", "周杰伦", duration=298.7)
+    assert [c["singer"] for c in picked] == ["孙颖 (SunYing)"], picked
+
+
+def test_lyric_language_mismatch_is_penalized():
+    """中文歌名 + 整篇英文词 → 重罚（真机「周杰伦的歌配 19 行英文」）。
+
+    2026-12-14 23:00 实测：客户端里播中文歌，标题兜底把某个英文条目顶上来，
+    整首歌词是 `but i'm feeling that i will…`，用户看到的就是完全对不上。
+    """
+    cn = [[0.0, "手中的铅笔在纸上来来回回"], [5.0, "我用几行字形容你是我的谁"]]
+    en = [[0.0, "but i'm feeling that i will"] for _ in range(19)]
+    assert F._looks_other_language("七里香", cn) is False
+    assert F._looks_other_language("七里香", en) is True
+    # 英文标题配英文词：正常，不能误伤
+    assert F._looks_other_language("Love Story", en) is False
+    base = F.score_lyrics(en, None, None, 240.0, "周杰伦", "周杰伦", "七里香")
+    good = F.score_lyrics(cn, None, None, 240.0, "周杰伦", "周杰伦", "七里香")
+    assert good - base >= 45, (good, base)

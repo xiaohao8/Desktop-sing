@@ -139,7 +139,7 @@ DROP_PREFIX = ("win32/",
 
 # 被 hook 间接拖进来的打包期依赖（运行时用不到）
 PKG_EXCLUDE = [
-    "setuptools", "pkg_resources", "pycparser", "distutils", "pydoc_data",
+    "setuptools", "pkg_resources", "pycparser", "pydoc_data",
     "doctest", "unittest", "lib2to3", "tkinter",
 ]
 
@@ -396,6 +396,12 @@ def main() -> int:
         cmd += ["--add-data", icon_png + os.pathsep + "."]
         print("  + 内置应用图标 icon.png")
 
+    # DawnUI 全量组件库（设置页「界面实验室」用系统浏览器打开）
+    dawnui = os.path.join(BASE, "assets", "dawnui")
+    if os.path.isdir(dawnui):
+        cmd += ["--add-data", dawnui + os.pathsep + "dawnui"]
+        print("  + 内置 DawnUI 组件库 assets/dawnui")
+
     # 新应用层：lyrics_overlay 在 main() 内延迟导入 app.bootstrap，
     # 显式收集整个 app 包，避免冻结包启动时报 ModuleNotFoundError。
     cmd += ["--collect-submodules", "app"]
@@ -403,6 +409,11 @@ def main() -> int:
 
     # 内置字体目录（打包后作兜底，用户下载的字体在 %APPDATA% 下）
     fonts = os.path.join(BASE, "fonts")
+    # 构建期字体合规：命中微软雅黑 / Segoe UI / MiSans 直接中止构建。
+    from font_compliance import FontCompliance
+    _bad_fonts = FontCompliance.scan_package(fonts) if os.path.isdir(fonts) else []
+    if _bad_fonts:
+        raise SystemExit("构建中止：fonts/ 含受限字体：\n" + "\n".join(_bad_fonts))
     if no_font:
         # 体积最小档：不内置字体，默认使用系统已有的 Noto 字体；不打包任何
         # 版权有争议的字体。需要离线字体请用默认档（内置 Noto + 钉钉）。

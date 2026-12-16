@@ -1,0 +1,53 @@
+{
+  "version": "1.0.0",
+  "project": "Desktop-sing",
+  "token_source": "assets/prism/prism-tokens.json",
+  "strict": true,
+  "motion_policy": "always_on",
+  "font_policy": {
+    "bundled_whitelist": ["noto", "dingtalk"],
+    "prohibited": ["Microsoft YaHei", "Segoe UI", "MiSans"]
+  },
+  "audit": {
+    "status": "REVIEW",
+    "core_verdict": "PASS",
+    "core_score": 100,
+    "legacy_baseline": {
+      "ui/panels/settings.py": 197,
+      "lyrics_view.py": 92,
+      "ui/leibox_widgets.py": 59,
+      "lyrics_overlay.py": 52,
+      "ui/panels/welcome.py": 38,
+      "ui/chrome.py": 32,
+      "ui_glass.py": 12,
+      "ui/leibox.py": 10,
+      "ui/tints.py": 9,
+      "ui/widgets.py": 4
+    },
+    "note": "存量 QPainter 回退色/绘制常量登记为迁移期基线；新增代码必须零违规（核心模块审计 100 PASS）。"
+  },
+  "components": [
+    {"slug": "glass-nav", "name": "玻璃导航", "category": "导航", "landing": "lyrics_view.Sidebar / ui/leibox_widgets.GlassNavButton", "source": {"name": "PRISM · glass-nav", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "switch-settings", "name": "像素开关", "category": "表单", "landing": "ui/widgets.Switch", "source": {"name": "PRISM · switch-settings", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "segmented-control", "name": "分段控件", "category": "表单", "landing": "ui/widgets.Segmented", "source": {"name": "PRISM · segmented-control", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "star-slider", "name": "星空滑块", "category": "表单", "landing": "ui/leibox_widgets.StarSlider", "source": {"name": "PRISM · star-slider", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "select-sheet", "name": "胶囊下拉", "category": "表单", "landing": "ui/leibox_widgets.BlisterCombo", "source": {"name": "PRISM · select-sheet", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "dot-loader", "name": "点阵加载", "category": "反馈", "landing": "ui/leibox.DotGridLoader", "source": {"name": "PRISM · dot-loader", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "glass-card", "name": "光学玻璃卡", "category": "数据", "landing": "ui/leibox_widgets.GlassCard", "source": {"name": "PRISM · glass-card", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "stamp-card", "name": "齿孔邮票卡", "category": "数据", "landing": "ui/leibox_widgets.StampCard", "source": {"name": "PRISM · stamp-card", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "crumpled-paper", "name": "揉皱纸", "category": "数据", "landing": "ui/leibox_widgets.CrumpledPaper", "source": {"name": "PRISM · crumpled-paper", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "glass-folder", "name": "玻璃文件夹", "category": "导航", "landing": "ui/leibox_widgets.GlassFolderFrame", "source": {"name": "PRISM · glass-folder", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "tactile-button", "name": "实体按压键", "category": "交互", "landing": "ui/leibox_widgets.TactileButton", "source": {"name": "PRISM · tactile-button", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "status-dot", "name": "状态点", "category": "反馈", "landing": "ui/leibox_widgets.DotStatus", "source": {"name": "PRISM · status-dot", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "liquid-glass-button", "name": "流光描边按钮", "category": "交互", "landing": "ui_glass.GlassButton", "source": {"name": "PRISM · liquid-glass-button", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "vinyl-cover", "name": "黑胶封套", "category": "场景", "landing": "lyrics_view.StageCover / CoverArt", "source": {"name": "PRISM · vinyl-cover", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "audio-player", "name": "进度条", "category": "数据", "landing": "lyrics_view.ProgressRibbon", "source": {"name": "PRISM · audio-player", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "theme-switch", "name": "主题色板", "category": "表单", "landing": "ui/widgets.ThemeSwatches", "source": {"name": "PRISM · theme-switch", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "settings-panel", "name": "设置面板", "category": "表单", "landing": "ui/panels/settings.SettingsPanel", "source": {"name": "PRISM · settings-panel", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "stat-card", "name": "统计卡", "category": "数据", "landing": "lyrics_view.StatTile", "source": {"name": "PRISM · stat-card", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "list-cells", "name": "列表单元格", "category": "导航", "landing": "lyrics_view.PlaylistRowButton", "source": {"name": "PRISM · list-cells", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "sidebar-nav", "name": "侧栏导航", "category": "导航", "landing": "lyrics_view.Sidebar", "source": {"name": "PRISM · sidebar-nav", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "empty-state", "name": "空态", "category": "反馈", "landing": "ui/leibox_widgets.EmptyState", "source": {"name": "PRISM · empty-state", "url": "https://github.com/", "license": "参考交互，不复制源码"}},
+    {"slug": "toast-stack", "name": "提示栈", "category": "反馈", "landing": "ui/leibox_widgets.Toast", "source": {"name": "PRISM · toast-stack", "url": "https://github.com/", "license": "参考交互，不复制源码"}}
+  ]
+}

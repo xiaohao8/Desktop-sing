@@ -26,7 +26,9 @@ HEX_ALLOWED = {"ui_theme.py", "ui_glass.py", "ui/tints.py"}
 COLOR_MODULES = {"ui/tints.py"}
 LINE_BUDGET = 5000
 # 已登记的超预算文件：门面/聚合模块，拆分进行中；上限写死防止继续长。
-OVERSIZE_ALLOWED = {"lyrics_overlay.py": 6000}
+# v2.1.4 结构重构后入口已从 5,999 行降到 1,8xx 行（绘制/设置/歌词/会话四块
+# 各成 Mixin），这条特例不再需要——全库统一守 5,000 行。
+OVERSIZE_ALLOWED = {}
 
 HEX_RE = re.compile(r"#[0-9A-Fa-f]{6,8}(?![0-9A-Fa-f])")
 NETWORK_MODULES = {"http.client", "urllib", "urllib.request", "urllib.parse",

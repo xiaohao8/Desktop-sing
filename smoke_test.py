@@ -18,6 +18,10 @@ import time
 import traceback
 import zlib
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# 测试进程不许被 _quit() 的 4s 硬兜底 os._exit(0) 干掉：接管测试会主动调
+# _quit()，硬兜底排进事件循环后会让整个 smoke 几秒后静默退出（退出码 0、
+# 无 traceback、日志停在某个 check 之后），看起来像「卡死」。
+os.environ["DS_NO_HARD_EXIT"] = "1"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP_DIR)
 # 冒烟测试的日志单独一份：和生产实例共用会把用户日志灌成几万行自检噪声
@@ -38,6 +42,9 @@ def check(name, fn):
         print("  FAIL-", name)
         traceback.print_exc()
 import lyrics_overlay as L                                   # noqa: E402
+import ui.overlay_lyrics as _oly                             # noqa: E402
+import ui.overlay_session as _osess                          # noqa: E402
+from ui import lyric_geometry as _geo                        # noqa: E402
 import fonts as F                                           # noqa: E402
 import lyrics.fetch as LF                                   # noqa: E402
 import app.cache as APP_CACHE                               # noqa: E402
@@ -49,8 +56,11 @@ from PySide6.QtGui import QPixmap, QColor                     # noqa: E402
 import time as _time
 import datetime as _dt
 class _FakeProps:
-    def __init__(self, lut):
+    def __init__(self, lut, pos=None):
         self.last_updated_time = lut
+        # 位置用 timedelta（真机 winrt 给的就是 timedelta；_to_seconds 对裸数字
+        # 会按 100ns 单位换算，传 float 会得到 0.0000002 这种垃圾值）
+        self.position = _dt.timedelta(seconds=float(pos or 0.0))
 class _FakeSess:
     def __init__(self, src, status, pos, stale):
         self.src = src
@@ -67,7 +77,7 @@ class _FakeSess:
         _I.playback_status = self._status
         return _I()
     def get_timeline_properties(self):
-        return _FakeProps(self._lut)
+        return _FakeProps(self._lut, self._pos)
     def try_get_media_properties_async(self):
         pass
 class _FakeMgr:
@@ -353,9 +363,10 @@ def fontlib():
     assert all(isinstance(v, bool) for v in st.values())
     assert L._pick_family(["Noto Sans SC"]) == "Noto Sans SC"
     assert L._pick_family([]) == ""
-    assert not L._font_family_match("MiSans Semibold", "misans")
-    assert L._font_family_match("LXGW WenKai", "wenkai")
-    assert not L._font_family_match("Microsoft YaHei UI", "misans")
+    assert L._font_family_match("Noto Sans SC", "noto")
+    assert L._font_family_match("DingTalk JinBuTi", "dingtalk")
+    assert not L._font_family_match("MiSans Semibold", "noto")
+    assert not L._font_family_match("Microsoft YaHei UI", "dingtalk")
     assert "misans" not in {e["id"] for e in L.FONT_LIBRARY}
     # 每个条目都要有可用的下载地址与文件名（离线也不报错，只是不下载）
     # files 现在是 [(文件名, [url, 镜像1, 镜像2...])]，兼容单 str 旧式
@@ -430,27 +441,27 @@ def saver():
 check("ambient saver", saver)
 print("[14b] 空闲阈值自动进屏保 → 关闭回环")
 def idle_roundtrip():
-    saved_idle, saved_locked = L.idle_seconds, L.session_locked
+    saved_idle, saved_locked = _osess.idle_seconds, _osess.session_locked
     try:
         ov.idle_saver = False
         ov._check_idle()
         assert ov.saver is None, "未开启自动进入时不该起屏保"
         ov.idle_saver = True
         ov.idle_min = 10
-        L.idle_seconds = lambda: 5.0            # 未到阈值
+        _osess.idle_seconds = lambda: 5.0            # 未到阈值
         ov._check_idle()
         assert ov.saver is None, "未到阈值就起了屏保"
-        L.idle_seconds = lambda: 601.0          # 超过阈值
-        L.session_locked = lambda: True         # 锁屏中：不该起
+        _osess.idle_seconds = lambda: 601.0          # 超过阈值
+        _osess.session_locked = lambda: True         # 锁屏中：不该起
         ov._check_idle()
         assert ov.saver is None, "锁屏时仍启动了屏保"
-        L.session_locked = lambda: False
+        _osess.session_locked = lambda: False
         ov._check_idle()
         assert ov.saver is not None, "到阈值且未锁屏时应自动进入屏保"
         ov.close_saver()
         assert ov.saver is None, "关闭后 saver 引用未清空"
     finally:
-        L.idle_seconds, L.session_locked = saved_idle, saved_locked
+        _osess.idle_seconds, _osess.session_locked = saved_idle, saved_locked
         ov.idle_saver = False
         if ov.saver is not None:
             ov.close_saver()
@@ -654,13 +665,46 @@ def title_fallback_source():
 
     w._fallback = _Stub()
     w._netease_log = _Empty()      # 真日志在开发机上是有内容的，测试里必须隔离
-    assert asyncio.run(w._external_poll()) is True, "降级源有数据时应返回 True"
+    assert asyncio.run(w._external_poll()) == "served", "降级源有数据时应返回 served"
     assert w._session_id == "title:cloudmusic", w._session_id
     assert ("tick", 12.5, 0.0, "PLAYING") in seen, seen
     medias = [x for x in seen if x[0] == "media"]
     assert medias[-1][1] is not None and medias[-1][1]["title"] == "测试曲", seen
     # source 里带进程名：下游 prefer_netease 一类的判断依赖它
     assert "cloudmusic" in (medias[-1][1].get("source") or "")
+
+    # SMTC 刚失联时，别的 App 的标题不许顶掉正在听的那首（2026-12-13 真机：
+    # 醉里音乐在放，RPC 失败后标题源把 QQ 音乐的《你的温度》顶了 18 秒）
+    w2 = L.MediaWatcher()
+    w2._netease_log = _Empty()
+    w2._fallback = _Stub()          # 报的是「测试曲 - 测试者」
+    w2._last_source = "electron.exe"
+    w2._key = ("七里香", "周杰伦")
+    w2._last_smtc_ts = _t.time() - 2.0
+    assert asyncio.run(w2._external_poll()) == "held", "刚失联就换源应被拦下"
+    assert w2._session_id == "", w2._session_id
+    # 宽限期过后仍要兜底，否则没有 SMTC 的机器永远没歌词
+    w2._last_smtc_ts = _t.time() - 60.0
+    assert asyncio.run(w2._external_poll()) == "served"
+    assert w2._session_id == "title:cloudmusic", w2._session_id
+
+    # 暂停中的另一个播放器窗口不许抢画面（2026-12-14 00:10 启动时实测：
+    # 醉里音乐在放、QQ 音乐暂停挂着《你的温度》，标题源一上来就顶了它）
+    class _PausedTitle:
+        engaged = True
+
+        def poll(self):
+            return {"title": "你的温度", "artist": "蔡健雅", "proc": "qqmusic",
+                    "pos": 0.0, "duration": 0.0, "status": "PAUSED"}
+
+        def reset(self):
+            pass
+
+    w5 = L.MediaWatcher()
+    w5._netease_log = _Empty()
+    w5._fallback = _PausedTitle()
+    assert asyncio.run(w5._external_poll()) == "held", "暂停的标题源不得接管"
+    assert w5._session_id == "", w5._session_id
 
     # 网易云日志源优先于窗口标题源（精度更高）
     w3 = L.MediaWatcher()
@@ -669,14 +713,14 @@ def title_fallback_source():
     w3.ticked.connect(lambda p, du, st: seen3.append(("tick", p, du, st)))
     w3._netease_log = _Stub()
     w3._fallback = _Empty()
-    assert asyncio.run(w3._external_poll()) is True
+    assert asyncio.run(w3._external_poll()) == "served"
     assert w3._session_id == "neteaselog:cloudmusic", w3._session_id
     assert ("tick", 12.5, 0.0, "PLAYING") in seen3, seen3
 
     w2 = L.MediaWatcher()
     w2._netease_log = _Empty()
     w2._fallback = _Empty()
-    assert asyncio.run(w2._external_poll()) is False, "没有降级数据时必须交回 CLOSED 路径"
+    assert asyncio.run(w2._external_poll()) == "none", "没有降级数据时必须交回 CLOSED 路径"
 
     # 降级源拿不到 SMTC 缩略图，但网易云日志带 album.picUrl：要抓成字节补上，
     # 否则封面只能等歌词源按歌名匹配，同名不同版会张冠李戴。
@@ -702,7 +746,7 @@ def title_fallback_source():
         return b"\x89PNG\r\n\x1a\nFAKE"
 
     w4._fetch_cover_url = _fake_cover
-    assert asyncio.run(w4._external_poll()) is True
+    assert asyncio.run(w4._external_poll()) == "served"
     medias4 = [m for m in seen4 if isinstance(m, dict)]
     assert medias4, seen4
     assert medias4[0].get("cover") is None, "先发不带封面的一拍，歌词不要等下载"
@@ -1721,8 +1765,8 @@ def lyric_model_roundtrip():
     only = M.from_legacy([[10.0, "孤行"]], {}, [], [], 0.0)
     assert only.lines[0].end_ms == 18000
 check("lyric model roundtrip", lyric_model_roundtrip)
-print("[16ab] 常驻歌词窗尊重系统「减少动画」（SKILL 无障碍项）")
-def reduce_motion_gating():
+print("[16ab] 常驻歌词窗动效常开（不设减少动画开关）")
+def motion_always_on():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import time as _t
     from PySide6.QtWidgets import QApplication
@@ -1741,18 +1785,16 @@ def reduce_motion_gating():
     ov._trans_map = {}
     ov._roma_map = {}
 
-    # 减少动画开：换行入场直接到位，不起补间
+    # 即使旧配置/系统要求减少动画，也保持入场补间（动效常开）
     ov.theme_manager.set_reduce_motion(True)
-    assert ov._reduce_motion() is True
+    assert ov._reduce_motion() is False
     ov.cur_idx = -1
     ov._line_t = 0.0
     ov.anchor_pos = 1.0
     ov.anchor_ts = _t.monotonic()
     ov._on_frame()
-    assert ov._line_t == 1.0, ov._line_t
-    assert ov._line_anim.state() != L.QVariantAnimation.Running, "减少动画时不该起入场补间"
+    assert ov._line_anim.state() == L.QVariantAnimation.Running, "动效常开时该起入场动画"
 
-    # 减少动画关：换行应起入场补间
     ov.theme_manager.set_reduce_motion(False)
     assert ov._reduce_motion() is False
     ov.cur_idx = -1
@@ -1761,7 +1803,7 @@ def reduce_motion_gating():
     ov.anchor_ts = _t.monotonic()
     ov._on_frame()
     assert ov._line_anim.state() == L.QVariantAnimation.Running, "正常时该起入场动画"
-check("reduce motion gating", reduce_motion_gating)
+check("motion always on", motion_always_on)
 print("[16h] 进度跳转要回读确认（SMTC 会谎报成功）")
 def seek_verify():
     """实测 QQ 音乐：try_change_playback_position_async 返回 True，位置却按原速
@@ -1913,12 +1955,10 @@ def lyric_scroll_model():
     assert c8._follow is True, "停手后没有回到跟随"
     assert abs(c8._focus - 10.0) < 0.1, c8._focus
 
-    # 7) 减少动态效果：直接落位，不做弹簧
+    # 7) 动效常开：set_reduce_motion 为兼容空实现，不改变滚动弹簧模型
     c9 = make(n=20)
     c9.set_reduce_motion(True)
-    wheel(c9, angle=120)
-    assert abs(c9._focus - c9._focus_target) < 1e-9, \
-        "减少动态效果时没有直接落位: %s vs %s" % (c9._focus, c9._focus_target)
+    assert c9._reduce_motion is False
 check("lyric scroll model", lyric_scroll_model)
 print("[17c] _live_pos 只补 SMTC 快照年龄：新鲜快照外推、陈旧/异常时间戳直传")
 def live_pos_snapshot_age():
@@ -1991,6 +2031,7 @@ def process_silent_probe():
     p = L._AudioProbe.__new__(L._AudioProbe)
     p._lock = _th.Lock()
     p._table = {}
+    p._levels = {}
     p._stamp = 0.0
     p._peak = -1.0
     p._peak_stamp = 0.0
@@ -2002,6 +2043,19 @@ def process_silent_probe():
     p._peak = 0.3
     p._peak_stamp = _t.monotonic()
     assert p.is_process_silent("QQMusic.exe") is False      # 在出声
+    # 该进程自己的会话电平为 0 ⇒ 确定静音（即使设备被别的播放器撑着）
+    p._levels = {"qqmusic.exe": 0.0}
+    assert p.is_process_silent("QQMusic.exe") is True
+    p._levels = {"qqmusic.exe": 0.3}
+    assert p.is_process_silent("QQMusic.exe") is False
+    # is_active 同理：会话 ACTIVE 但自己电平为 0 → 不算在出声（设备电平不算数）
+    p._table = {"qqmusic.exe": True}
+    p._levels = {"qqmusic.exe": 0.0}
+    p._peak = 0.3
+    assert p.is_active("QQMusic.exe") is False
+    p._levels = {"qqmusic.exe": 0.3}
+    assert p.is_active("QQMusic.exe") is True
+    p._levels = {}
     p._peak = 0.0
     assert p.is_process_silent("QQMusic.exe") is True       # 设备静音
     p._peak = 0.3
@@ -2418,7 +2472,58 @@ def ghost_session_pick():
     assert c3.src == "QQMusic.exe", c3.src
     # 只剩 Edge 幽灵时同样必须返回 None，不能显示 0.0s 的占位卡
     assert L.MediaWatcher._pick_session(_FakeMgr([edge_ghost]), "") is None
+    # 当前挂着的会话在换歌瞬间 LUT 仍是旧值（>90s）：不能因此判空清掉它，
+    # 否则下一拍接回来就是「复位歌词与基准」的一轮闪。
+    cur_stale = _FakeSess("electron.exe", "PLAYING", 0.1, stale=120.0)
+    assert L.MediaWatcher._pick_session(
+        _FakeMgr([cur_stale]), "electron.exe") is cur_stale
+    # 陌生会话同样的陈旧度（不是当前挂着的）→ 仍按幽灵处理
+    assert L.MediaWatcher._pick_session(_FakeMgr([cur_stale]), "") is None
 check("ghost session pick", ghost_session_pick)
+print("[17d2] 同一 AUMID 多会话：会话对象粘性，不许每拍换台")
+def same_aumid_preferred_session():
+    # 2026-12-14 12:23 真机：两个「醉里音乐」实例，SMTC 两条会话都叫
+    # electron.exe（《七里香》123s /《我怀念的》47s）。旧逻辑每拍按新鲜度
+    # 重排，位置在 123/47 之间来回跳，歌词反复重锚。
+    a = _FakeSess("electron.exe", "PLAYING", 123.0, stale=0.9)
+    b = _FakeSess("electron.exe", "PLAYING", 47.0, stale=0.1)   # 更「新鲜」
+    mgr = _FakeMgr([a, b])
+    # 没有粘性时会被新鲜度带回 b —— 这正是病根
+    assert L.MediaWatcher._pick_session(mgr, "electron.exe") is b
+    # 上一拍挂的是 a：即便 b 更新鲜，也必须继续跟 a
+    assert L.MediaWatcher._pick_session(mgr, "electron.exe", preferred=a) is a
+    # 反过来同理
+    assert L.MediaWatcher._pick_session(mgr, "electron.exe", preferred=b) is b
+    # a 暂停、b 在播 → 让位给在播的 b
+    a_paused = _FakeSess("electron.exe", "PAUSED", 123.0, stale=4.0)
+    mgr2 = _FakeMgr([a_paused, b])
+    assert L.MediaWatcher._pick_session(mgr2, "electron.exe",
+                                        preferred=a_paused) is b
+    # a 是陈旧幽灵、b 在播 → 也不许粘在幽灵上
+    a_ghost = _FakeSess("electron.exe", "PAUSED", 0.0, stale=999.0)
+    mgr3 = _FakeMgr([a_ghost, b])
+    got = L.MediaWatcher._pick_session(mgr3, "electron.exe", preferred=a_ghost)
+    assert got is b, got
+check("same-aumid preferred session", same_aumid_preferred_session)
+print("[17d3] 位置连续性：另一条会话每秒换歌、位置永远 0~3s，不许顶掉正在前进的那条")
+def expect_pos_continuity():
+    # 2026-12-14 22:51 实测（探针直读 SMTC）：醉里音乐两个窗口，一条稳定放
+    # 《晴天》3.6→5.3→7.2…，另一条每秒换一首（搁浅 3.6→简单爱 1.0→富士山下 0.0
+    # →晴天 0.4）。后者时间线永远最新鲜，按打分每拍都赢 → 界面一秒换一首歌、
+    # 位置反复回 0，用户看到「播放和歌词对不上」。
+    steady = _FakeSess("electron.exe", "PLAYING", 17.3, stale=0.3)
+    churn = _FakeSess("electron.exe", "PLAYING", 0.5, stale=0.05)   # 更新鲜
+    mgr = _FakeMgr([steady, churn])
+    # 没有外推基准时维持原行为（只按新鲜度）
+    assert L.MediaWatcher._pick_session(mgr, "electron.exe") is churn
+    # 本机外推到 17s 左右：位置接得上的那条（steady）必须赢
+    assert L.MediaWatcher._pick_session(
+        mgr, "electron.exe", expect_pos=18.0) is steady
+    # 播放器退回开头（真的重播 / 换歌）：没有连续候选时仍按打分走，
+    # 不能因为「接不上」就卡死在上一条
+    assert L.MediaWatcher._pick_session(
+        mgr, "electron.exe", expect_pos=250.0) is churn
+check("expect pos continuity", expect_pos_continuity)
 print("[17e] 播放状态归一化：winrt 新投影 str() 是裸数字，必须认 .name")
 def status_name_both_projections():
     class _NewProj:                    # py3.12 winrt-* 3.2.1：str() 给 '4'
@@ -2436,7 +2541,7 @@ check("status name both projections", status_name_both_projections)
 print("[18] 字体库国内镜像回退（主站挂 → 落镜像；全挂 → 抛错）")
 def mirror_fallback():
     import io, urllib, urllib.request as _ureq, urllib.error as _uerr
-    entry = {"id": "t", "name": "测试", "mb": 0.1,
+    entry = {"id": "noto", "name": "测试", "mb": 0.1,
              "files": [("t.ttf", ["https://cdn.jsdelivr.net/x/t.ttf",
                                   "https://ghfast.top/https://github.com/x/t.ttf",
                                   "https://ghproxy.net/https://github.com/x/t.ttf"])]}
@@ -3252,7 +3357,7 @@ def async_fetch_ordering():
     def run():
         calls[:] = []
         LF.http_get = fake_http
-        L.fetch_lyrics = fake_fetch
+        _oly.fetch_lyrics = fake_fetch
         ov = _mk_overlay()
         stamps = {}
         orig = ov._on_fetched
@@ -3306,7 +3411,7 @@ def async_fetch_ordering():
         t0 = _t.perf_counter()
         ov2 = _mk_overlay()
         LF.http_get = fake_http
-        L.fetch_lyrics = fake_fetch
+        _oly.fetch_lyrics = fake_fetch
         ov2._apply_media({"title": "晴天", "artist": "周杰伦", "cover": None})
         stale_id = ov2._req_id
         ov2._apply_media(None)               # 立刻停止
@@ -3337,7 +3442,7 @@ def async_fetch_ordering():
         buf.open(QBuffer.ReadWrite)
         png_q.save(buf, "PNG")
         LF.http_get = fake_http
-        L.fetch_lyrics = fake_fetch
+        _oly.fetch_lyrics = fake_fetch
         ov4._apply_media({"title": "晴天", "artist": "周杰伦",
                           "cover": bytes(buf.data())})
         d3 = _t.perf_counter() + 3
@@ -3537,7 +3642,7 @@ def font_download_security():
     with open(os.path.join(d, "keep.txt"), "w") as f:
         f.write("x")
     try:
-        entry = {"id": "x", "name": "测试", "files": [
+        entry = {"id": "noto", "name": "测试", "files": [
             ("font.ttf", ["https://evil.example.com/font.ttf"])]}
         try:
             run(entry, {"https://evil.example.com/font.ttf": b"BYTES"}, d)
@@ -3567,7 +3672,7 @@ def font_download_security():
     real_load = L.load_font_file
     L.load_font_file = lambda _p: []
     try:
-        entry = {"id": "z", "name": "z", "zip": True, "files": [
+        entry = {"id": "noto", "name": "z", "zip": True, "files": [
             ("bundle.zip", ["https://github.com/x/bundle.zip"])]}
         fams = run(entry, {"https://github.com/x/bundle.zip": buf.getvalue()}, d)
         evil = os.path.normpath(os.path.join(d, "..", "evil.ttf"))  # = parent/evil.ttf
@@ -3612,7 +3717,7 @@ def font_download_security():
     prev4 = F.USER_FONT_DIR
     F.USER_FONT_DIR = d4
     try:
-        entry = {"id": "x", "name": "测试", "sha256": "0" * 64,
+        entry = {"id": "noto", "name": "测试", "sha256": "0" * 64,
                  "files": [("A.ttf", ["https://cdn.jsdelivr.net/gh/x/A.ttf"])]}
         try:
             L.download_font(entry)
@@ -3996,7 +4101,7 @@ def ui_texture():
 
         主色 #ff5c8a 的绿通道(92)远低于未唱的白(255)，所以"越偏主色 → 绿通道越小"。
         """
-        L.KARAOKE_SOFT_EDGE = soft
+        _geo.KARAOKE_SOFT_EDGE = soft
         pm = QPixmap(700, 70)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
@@ -4018,7 +4123,7 @@ def ui_texture():
 
     gl_s, gr_s = green_profile(True)
     gl_f, gr_f = green_profile(False)
-    L.KARAOKE_SOFT_EDGE = True
+    _geo.KARAOKE_SOFT_EDGE = True
 
     assert gl_s is not None and gr_s is not None, "活动字没画出来（取样全空）"
     assert gl_s < gr_s - 15, \
@@ -5000,6 +5105,41 @@ def demo_data_purged():
 
 check("视频网站不进听歌统计", video_site_filter)
 check("预设演示数据自动清除", demo_data_purged)
+
+print("[18] 换歌风暴：快速连续换歌不抓词，停稳后只抓最后一首")
+def media_storm_coalesce():
+    calls = []
+    orig = ov._start_fetch
+    orig_lt = ov.listen_tracker.on_media
+    ov._start_fetch = lambda info, **k: calls.append(dict(info))
+    ov.listen_tracker.on_media = lambda info: None   # 别把测试歌写进真实听歌统计
+    try:
+        ov._media_storm["ts"] = 0.0
+        for i in range(5):
+            ov._apply_media({"title": "风暴%d" % i, "artist": "测试",
+                             "duration": 100.0, "source": "test"})
+        # 第一拍（间隔 >2s）照常抓；随后 4 拍判定为风暴，全部不抓
+        assert len(calls) == 1 and calls[0]["title"] == "风暴0", calls
+        ov._flush_storm()
+        assert len(calls) == 2 and calls[-1]["title"] == "风暴4", calls
+        # 风暴结束后的一次普通换歌（间隔 >2s）仍要立刻抓
+        calls.clear()
+        ov._media_storm["ts"] = 0.0
+        ov._apply_media({"title": "正常换歌", "artist": "测试",
+                         "duration": 200.0, "source": "test"})
+        assert len(calls) == 1 and calls[0]["title"] == "正常换歌", calls
+        # 空标题/空歌手：直接跳过，不建抓取槽、不新开线程
+        ov._start_fetch = orig
+        ov._fetch_slots.clear()
+        ov._start_fetch({"title": "", "artist": "", "duration": 0})
+        assert not ov._fetch_slots, ov._fetch_slots
+    finally:
+        ov._start_fetch = orig
+        ov.listen_tracker.on_media = orig_lt
+        ov._media_storm["ts"] = 0.0
+        ov._media_storm["pending"] = None
+        ov._storm_timer.stop()
+check("media storm coalesce", media_storm_coalesce)
 
 
 # ---- 收尾：注销热键、还原配置 ----

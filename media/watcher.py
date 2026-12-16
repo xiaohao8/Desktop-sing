@@ -195,6 +195,76 @@ def _should_handover(audible: bool, smtc_status: str, other_playing: bool,
     return bool(other_playing) and stalled >= stall_limit
 
 
+def _process_exists_like(*needles) -> bool:
+    """是否有任一进程的 exe 名包含 needles 之一（小写子串匹配）。
+
+    Toolhelp32 快照一次几百微秒，采集线程每拍调一次可以接受；比 WMI 便宜得多，
+    也不用额外依赖。用来回答「网易云这个客户端还在不在」——elog 的 pid 有时
+    根本没解析出来（日志行前缀没有 pid），只能退回按进程名找。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        TH32CS_SNAPPROCESS = 0x2
+        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snap:
+            return True          # 拿不到快照就别乱下结论（宁可当成还在）
+
+        class PROCESSENTRY32(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD),
+                        ("cntUsage", wintypes.DWORD),
+                        ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_void_p),
+                        ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD),
+                        ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", ctypes.c_long),
+                        ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", ctypes.c_wchar * 260)]
+
+        try:
+            pe = PROCESSENTRY32()
+            pe.dwSize = ctypes.sizeof(PROCESSENTRY32)
+            needles = tuple(str(n).lower() for n in needles if n)
+            ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+            while ok:
+                name = (pe.szExeFile or "").lower()
+                if any(n in name for n in needles):
+                    return True
+                ok = k32.Process32NextW(snap, ctypes.byref(pe))
+            return False
+        finally:
+            k32.CloseHandle(snap)
+    except Exception:
+        return True             # 探测本身失败时不做任何「已退出」判定
+
+
+def _pid_image(pid: str) -> str:
+    """取 pid 的镜像文件名（小写）；进程不存在 / 无权限时返回空串。
+
+    只用来回答「这个进程还在不在」：elog 快照里的 pid 是网易云写日志的那个
+    实例，进程没了这条快照就不可能再变。用 kernel32 而不是 WMI/psutil，
+    采集线程里不该有额外依赖和慢调用。
+    """
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        h = kernel32.OpenProcess(0x1000, False, int(pid))   # QUERY_LIMITED
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.c_ulong(1024)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+            return ""
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
 def _autopause_target(ext_newer: bool, smtc_newer: bool, ext_kind: str) -> str:
     """两个平台都在放时，该暂停谁：``"smtc"`` / ``"netease"`` / ``""``（不动）。
 
@@ -207,6 +277,35 @@ def _autopause_target(ext_newer: bool, smtc_newer: bool, ext_kind: str) -> str:
     if smtc_newer and ext_kind == "netease":
         return "netease"      # 浏览器/标题源没有可靠的暂停入口，不冒险
     return ""
+
+
+def _churn_gate(cur_key, key_ts, pending_key, pending_since, key, now,
+                hits=0, hold=None):
+    """换歌抖动抑制的纯函数版（方便单测）。
+
+    返回 ``(是否落地, 新 pending_key, 新 pending_since, 新 hits)``。
+
+    · 还没有当前曲目 ⇒ 立刻落地（首次识别不能等）。
+    · 当前曲目已经显示够久（≥hold）且没在连换 ⇒ 正常换歌，立刻落地。
+    · 正在连换（hits≥2，即短时间报出过两首以上的新曲目）⇒ 谁也别想落地，
+      必须新曲目自己稳稳报够 hold 秒。
+    · 否则（刚落地一首又来新的）⇒ 先压住，等这首稳够 hold 秒。
+    """
+    if hold is None:
+        hold = CHURN_HOLD
+    if cur_key is None or not key_ts:
+        return True, pending_key, pending_since, 0
+    calm = (now - key_ts) >= hold
+    if pending_key != key:
+        hits = hits + 1              # 又来一首新的：不管上首放了多久，都算一次连换
+        pending_key, pending_since = key, now
+    if hits >= 2:
+        # 已经连换两首以上 ⇒ 谁也别想落地，必须这首自己稳够 hold 秒
+        stable = (now - pending_since) >= hold
+        return stable, pending_key, pending_since, (0 if stable else hits)
+    if calm or (now - pending_since) >= hold:
+        return True, pending_key, pending_since, 0
+    return False, pending_key, pending_since, hits
 
 
 def score_session(raw_status: str, audible: bool, age: float,
@@ -380,27 +479,48 @@ class _AudioProbe:
         self._interval = interval
         self._lock = threading.Lock()
         self._table = {}           # 进程名小写 -> 是否 ACTIVE（快照）
+        self._levels = {}          # 进程名小写 -> 该进程会话电平峰值（快照，-1=未知）
         self._stamp = 0.0          # 快照时间（monotonic）
         self._peak = -1.0          # 默认输出设备电平峰值（0~1，-1=未知）
         self._peak_stamp = 0.0     # 峰值采样时间（monotonic）
+        self._stop = threading.Event()
+        _AudioProbe._instances.append(self)
         self._thread = threading.Thread(target=self._loop, daemon=True,
                                         name="audio-probe")
         self._thread.start()
+
+    # 进程退出前把探针线程停干净：os._exit 直接 ExitProcess，线程若正卡在
+    # COM 调用里，终止瞬间会偶发 0xC0000005（自检日志已 PASS 却报崩溃）。
+    _instances = []
+
+    @classmethod
+    def stop_all(cls, timeout: float = 2.0):
+        """要求所有探针线程收工，最多等 timeout 秒（供退出/自检使用）。"""
+        for it in list(cls._instances):
+            it._stop.set()
+        deadline = time.monotonic() + max(0.1, timeout)
+        for it in list(cls._instances):
+            th = getattr(it, "_thread", None)
+            if th is None or not th.is_alive():
+                continue
+            th.join(max(0.05, deadline - time.monotonic()))
+        cls._instances.clear()
 
     # ---------- 后台线程：所有 COM 调用只发生在这里 ----------
     def _loop(self):
         ole = None
         first = True
-        while True:
+        while not self._stop.is_set():
             table = {}
+            levels = {}
             try:
                 if ole is None:
                     ole = ctypes.OleDLL("ole32")
                     # 0x2 = COINIT_APARTMENTTHREADED（本线程私有，随便选）
                     ole.CoInitializeEx(None, 0x2)
-                table, peak = self._enumerate(ole)
+                table, levels, peak = self._enumerate(ole)
             except Exception:
-                table, peak = {}, -1.0
+                table, levels, peak = {}, {}, -1.0
             if first:
                 first = False
                 if table:
@@ -411,6 +531,7 @@ class _AudioProbe:
                         "SMTC 僵死兜底关闭（不影响其它功能）")
             with self._lock:
                 self._table = table
+                self._levels = levels
                 self._stamp = time.monotonic()
                 self._peak = peak
                 self._peak_stamp = self._stamp
@@ -418,11 +539,25 @@ class _AudioProbe:
 
     # ---------- COM 基础设施（仅探针线程调用） ----------
 
+    # 每次调用现建一个 WINFUNCTYPE 原型，虽然当前调用期间原型是活的，但它一旦
+    # 被 GC 就会释放底层 thunk —— 探针线程正卡在 COM 调用里、主线程 os._exit
+    # 又同时回收解释器对象时，实测偶发 0xC0000409（selftest 8 次里挂 1 次，
+    # 退出码 -1073740791，日志里 PASS 已写完却仍判失败）。原型本身没什么成本，
+    # 按签名缓存住、活到进程结束即可彻底回避这类竞态。
+    _PROTO_CACHE = {}
+    _PROTO_LOCK = threading.Lock()
+
     @staticmethod
     def _call(ptr, index, restype, *argtypes):
         """取 COM 对象 vtable[index] 并绑定成可调用的函数对象。"""
         vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-        proto = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)
+        key = (restype, argtypes)
+        proto = _AudioProbe._PROTO_CACHE.get(key)
+        if proto is None:
+            proto = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)
+            with _AudioProbe._PROTO_LOCK:
+                _AudioProbe._PROTO_CACHE.setdefault(key, proto)
+                proto = _AudioProbe._PROTO_CACHE[key]
         return proto(vtbl[index])
 
     def _release(self, ptr):
@@ -440,6 +575,7 @@ class _AudioProbe:
         0 会被读成「确实静音」。
         """
         out = {}
+        levels = {}        # 进程名小写 -> 该进程所有会话里最大的电平峰值
         peak = -1.0
         enum_dev = ctypes.c_void_p()
         mgr = ctypes.c_void_p()
@@ -450,12 +586,12 @@ class _AudioProbe:
                 ctypes.byref(_CLSID_MMDEVICE_ENUM), None, 1,
                 ctypes.byref(_IID_MMDEVICE_ENUM), ctypes.byref(enum_dev))
             if hr != 0:
-                return out, peak
+                return out, levels, peak
             # eRender=0, eConsole=0
             if self._call(enum_dev, 4, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
                           ctypes.POINTER(ctypes.c_void_p))(enum_dev, 0, 0,
                                                            ctypes.byref(dev)) != 0:
-                return out, peak
+                return out, levels, peak
             # 设备电平（设备级，仅诊断用）：失败不影响会话枚举
             meter = ctypes.c_void_p()
             try:
@@ -478,11 +614,11 @@ class _AudioProbe:
                           ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
                     dev, ctypes.byref(_IID_SESSION_MANAGER2), 1, None,
                     ctypes.byref(mgr)) != 0:
-                return out, peak
+                return out, levels, peak
             # IAudioSessionManager2::GetSessionEnumerator = vtable[5]
             if self._call(mgr, 5, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p))(
                     mgr, ctypes.byref(enum_sess)) != 0:
-                return out, peak
+                return out, levels, peak
             count = ctypes.c_int()
             self._call(enum_sess, 3, ctypes.c_ulong, ctypes.POINTER(ctypes.c_int))(
                 enum_sess, ctypes.byref(count))
@@ -510,10 +646,33 @@ class _AudioProbe:
                         self._call(ctl, 3, ctypes.c_ulong, ctypes.POINTER(ctypes.c_int))(
                             ctl, ctypes.byref(state))
                     name = _pid_image_name(pid.value)
+                    # 单会话电平峰值：IAudioSessionControl(QI IAudioMeterInformation)
+                    # 实测可用（2026-12-13：醉里音乐 0.48、暂停的 QQ 音乐 0.000000）。
+                    # 这是**按进程**的真相：设备电平会被别的播放器撑起来，判断不了
+                    # 「这个播放器自己有没有在出声」。
+                    pk = -1.0
+                    meter = ctypes.c_void_p()
+                    try:
+                        if self._call(ctl, 0, ctypes.c_ulong, ctypes.POINTER(_GUID),
+                                      ctypes.POINTER(ctypes.c_void_p))(
+                                ctl, ctypes.byref(_IID_AUDIO_METER),
+                                ctypes.byref(meter)) == 0:
+                            f = ctypes.c_float()
+                            if self._call(meter, 3, ctypes.c_ulong,
+                                          ctypes.POINTER(ctypes.c_float))(
+                                    meter, ctypes.byref(f)) == 0:
+                                pk = float(f.value)
+                    except Exception:
+                        pk = -1.0
+                    finally:
+                        if meter:
+                            self._release(meter)
                     if name:
                         key = name.lower()
                         # 同一进程可能有多个会话，任一 ACTIVE 即算在出声
                         out[key] = out.get(key, False) or (state.value == _AUDIO_STATE_ACTIVE)
+                        if pk >= 0.0:
+                            levels[key] = max(levels.get(key, 0.0), pk)
                 finally:
                     self._release(ctl)
         except Exception:
@@ -522,13 +681,32 @@ class _AudioProbe:
             for p in (enum_sess, mgr, dev, enum_dev):
                 if p:
                     self._release(p)
-        return out, peak
+        return out, levels, peak
 
     # ---------- 对外（快照读取，线程安全，绝不做 COM） ----------
     def active_processes(self):
         """返回 {进程名小写: 是否 ACTIVE} 的快照副本；探针不可用时为空 dict。"""
         with self._lock:
             return dict(self._table)
+
+    def process_level(self, aumid: str) -> float:
+        """该进程所有音频会话里最大的电平峰值；探针不可用/没有 meter 返回 -1。
+
+        ``0.0`` 是**肯定**没出声（静音/暂停），``-1`` 是「不知道」，两者绝不能混用。
+        """
+        proc = _aumid_process(aumid)
+        if not proc:
+            return -1.0
+        with self._lock:
+            levels, stamp = dict(self._levels), self._stamp
+        if not levels or time.monotonic() - stamp > max(5.0, self._interval * 5):
+            return -1.0
+        if proc in levels:
+            return levels[proc]
+        for k, v in levels.items():
+            if k.rsplit(".", 1)[0] == proc or k.startswith(proc):
+                return v
+        return -1.0
 
     def is_active(self, aumid: str) -> bool:
         """SMTC 的 AUMID（如 'QQMusic.exe' / 'SpotifyAB.SpotifyMusic_xxx!Spotify'）
@@ -552,11 +730,14 @@ class _AudioProbe:
             return False
         # 会话状态 Active 不等于真的在出声：QQ 音乐暂停后会话仍可能挂着
         # Active，僵死桥接会把它误判成 PLAYING，导致暂停后歌词继续往后走。
-        # 设备电平是最直接的闸门；探针不可用（-1）时保持旧行为。
+        # 优先用**该进程自己的会话电平**（实测可用）：这台机器上放着的醉里音乐
+        # 0.48、暂停的 QQ 音乐 0.000000，而设备电平被前者撑着，区分不了两者。
+        level = self.process_level(aumid)
+        if level >= 0.0:
+            return level > 0.002
+        # 拿不到 per-session meter 才退回设备电平（旧行为）
         peak = self.device_peak()
-        if peak >= 0 and peak <= 0.002:
-            return False
-        return True
+        return not (peak >= 0 and peak <= 0.002)
 
     def is_process_silent(self, aumid: str) -> bool:
         """该 AUMID 对应的进程此刻是否**确定**没有在出声。
@@ -580,6 +761,11 @@ class _AudioProbe:
             table, stamp = dict(self._table), self._stamp
         if not table or time.monotonic() - stamp > max(5.0, self._interval * 5):
             return False        # 探针不可用 → 不作判据
+        # 该进程自己的会话电平为 0 ⇒ 肯定没在出声（比设备级更准：
+        # 别的播放器在放时设备电平不为 0，看不出这个进程其实已经暂停）。
+        level = self.process_level(aumid)
+        if 0.0 <= level <= 0.002:
+            return True
         # 设备电平为 0 ⇒ 整个默认输出设备此刻没有任何声音 ⇒ 肯定没在放
         peak = self.device_peak()
         if 0.0 <= peak <= 0.002:
@@ -1394,18 +1580,17 @@ class _QQMusicProbe:
                     return 1
                 if not user32.IsWindowVisible(hwnd):
                     return 1
-                n = int(user32.GetWindowTextLengthW(hwnd))
-                if n <= 0:
-                    return 1
-                buf = ctypes.create_unicode_buffer(n + 1)
-                user32.GetWindowTextW(hwnd, buf, n + 1)
-                if not buf.value.strip():
+                # 跨进程读标题必须带超时：目标播放器一旦卡住，GetWindowTextW
+                # 会把枚举线程连同 GIL 一起拖死（2026-12-14 15:10 实测）。
+                from media.title_source import _window_text
+                txt = _window_text(hwnd)
+                if not txt.strip():
                     return 1
                 rect = _RECT()
                 user32.GetWindowRect(hwnd, ctypes.byref(rect))
                 area = max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
                 if area > best[2]:
-                    best[0], best[1], best[2] = hwnd, buf.value, area
+                    best[0], best[1], best[2] = hwnd, txt, area
             except Exception:
                 pass
             return 1
@@ -1439,12 +1624,8 @@ class _QQMusicProbe:
                 exe = (_pid_image_name(pid.value) or "").lower()
                 if exe not in self.WINDOW_EXES:
                     return 1
-                n = int(user32.GetWindowTextLengthW(hwnd))
-                if n <= 0:
-                    return 1
-                buf = ctypes.create_unicode_buffer(n + 1)
-                user32.GetWindowTextW(hwnd, buf, n + 1)
-                if self.QUEUE_TITLE in buf.value:
+                from media.title_source import _window_text
+                if self.QUEUE_TITLE in _window_text(hwnd):
                     found.append(int(hwnd))
                     return 0
             except Exception:
@@ -1744,13 +1925,72 @@ def _pid_image_name(pid: int) -> str:
 # 会话切换防抖 / 陈旧判定（修复抖音网页版 SMTC 会话每秒闪烁导致跳到陈旧 QQ 音乐会话）
 SESSION_HYSTERESIS = 8.0     # 秒：当前会话刚消失时，多久内拒绝切换到「非播放」候选
 STALE_SESSION_AGE = 90.0     # 秒：未播放且时间线超过此陈旧度的会话视为「无有效播放」
+# 「这一拍查不到会话」要连续多少拍才真的判为空。实测 2026-12-14 12:20：Electron
+# 播放器换歌/起播瞬间，SMTC 会间歇性返回空会话列表；旧逻辑一拍空就清掉
+# `_session_id` 并 emit(None)，下一拍再接回来 → 日志里出现连续
+# 「SMTC 会话切换: '<none>' -> 'electron.exe' 复位歌词与基准」，歌词被反复重取、
+# 时间轴反复重锚，看起来就是「播放和歌词对不上」。
+EMPTY_RESET_POLLS = 6        # 连续 6 拍（无会话分支每拍 1s）才清空
+_MULTI_SESSION_LOG_T = [0.0]  # 「同一 AUMID 多个会话」日志节流（10 分钟）
+# 双方都在出声时的「换台冷却」（秒）。实测 2026-12-13：网易云（降级源 elog）与
+# 另一个 Electron 播放器的 SMTC 会话同时 PLAYING，仲裁每拍都判「对方更新」，
+# 4 秒内切了 3 次会话、歌词被复位 3 次并触发重复重取。两个源都活着时不存在
+# 「必须立刻切过去」的理由，给它一个最小停留时间就能止住横跳；某一方真的停了
+# （playing=False）或当前显示已空，则不受此限，避免拖慢真正的接力。
+SESSION_SWITCH_MIN_DWELL = 3.0
+# SMTC 短暂失联（实测 2026-12-13 23:31 RPC 报 E_FAIL，一两个轮询读不到媒体属性）
+# 时，窗口标题源如果直接接管，会拿「另一个播放器窗口上残留的歌」顶掉正在听的那首：
+# 当时醉里音乐在放，标题源却报 qqmusic 的《你的温度》，界面错了 18 秒直到 SMTC 恢复。
+# 所以 SMTC 刚失联的这段时间里，标题源只有「报的就是当前这首歌」才允许接管；
+# 报的是别的 App/别的歌，就保持当前画面不动，等 SMTC 恢复或宽限期过了再兜底。
+TITLE_SWITCH_GRACE = 15.0
+# 标题源被拦下后最多「保持上一拍画面」多久（秒）。实测 SMTC 短暂失败 18s 内
+# 自己恢复，保持是有价值的；但真断供/用户暂停时不能永远挂着上一首歌词。
+TITLE_HOLD_MAX = 25.0
 # 反向桥接阈值（秒）：SMTC 仍报 PLAYING、但上报位置连续这么久纹丝不动
 # ⇒ 判定为真暂停。正常播放时位置每 0.1~1s 就会推进，不会触发。
 STUCK_PLAYING_SECONDS = 2.5
 
+# 换歌抖动抑制（秒）。实测 2026-12-15 00:07 醉里音乐（electron）在 SMTC 里每 2 秒
+# 换一首歌、位置永远 0~3s（稻香→夜曲→发如雪→东风破→菊花台→七里香…），真机日志
+# 里就是「换歌风暴：0.5s 内再次换歌」刷屏。这种抖动如果原样落到界面，就是每秒
+# 换一次标题、歌词反复重锚（用户眼里＝「播放和歌词对不上」）。
+# 规则：上一首落地不足 CHURN_HOLD 秒又来新歌 ⇒ 视为抖动，等新歌自己也稳够
+# CHURN_HOLD 秒再切；正常听歌时上一首都放了几十秒，立刻切换不受影响。
+CHURN_HOLD = 2.5
+
 # 歌词偏移上限（秒）。原来只有 ±5s：碰上播放器 SMTC 位置整体偏一截（如 QQ 音乐
 # 拖过进度条后系统进度不跟着走），偏 10s+ 时用户顶到上限也校不回来。
 OFFSET_LIMIT = 30.0
+
+
+def should_adopt_title_fallback(current_source, current_key, info,
+                                last_smtc_ts, now,
+                                grace: float = TITLE_SWITCH_GRACE):
+    """SMTC 失联后，窗口标题源这一拍能不能接管显示。
+
+    返回 ``(能否接管, 原因)``。判定规则（全部有真机日志支撑，见
+    ``TITLE_SWITCH_GRACE`` 的注释）：
+
+    * 当前就是标题源在供数 → 继续用（否则标题换歌后界面会停在上一条）；
+    * SMTC 从没读到过可用会话 → 这台机器大概率真没有 SMTC，允许兜底；
+    * 距上次读到 SMTC 会话已超过 ``grace`` → 允许兜底（真断供了）；
+    * 标题源报的曲目与当前显示的是同一首 → 允许（SMTC 只是抖了一下）；
+    * 其余情况（SMTC 刚失联 + 报的是别的歌/别的 App）→ 拒绝，
+      避免把「暂停中但音频会话仍 ACTIVE 的 QQ 音乐」顶到正在听的歌上。
+    """
+    if (current_source or "").startswith("title:"):
+        return True, "already-title"
+    if not info:
+        return False, "no-info"
+    if not last_smtc_ts:
+        return True, "no-smtc-ever"
+    if now - last_smtc_ts >= grace:
+        return True, "grace-over"
+    key = (info.get("title") or "", info.get("artist") or "")
+    if current_key and key == (current_key[0] or "", current_key[1] or ""):
+        return True, "same-track"
+    return False, "foreign-track"
 
 
 class MediaWatcher(QObject):
@@ -1765,8 +2005,32 @@ class MediaWatcher(QObject):
         self._had_session = False
         self._last_source = ""
         self._session_id = ""          # 当前挂接的会话 AUMID，用于检测幽灵会话切换
+        # 「这一拍没会话」的连续次数：SMTC 在换歌/起播瞬间会短暂查不到会话，
+        # 立刻清空会话会连带清歌词、清基准，下一拍又接回来——界面就会反复闪、
+        # 歌词重新加载、时间轴重新锚定。连空 EMPTY_RESET_POLLS 拍才真清。
+        self._empty_streak = 0
+        # 上一拍真正挂着的 SMTC 会话对象：同一 AUMID 多实例时靠它保持「跟同一个」
+        self._session_obj = None
+        # 同一播放器同时存在几条 SMTC 会话（>1 表示用户开了多个实例，声音会叠）。
+        # 界面侧读它来提示，不再只写日志。
+        self.multi_instance_count = 0
         self._last_switch_ts = 0.0     # 上次真正切换会话的时间戳（供迟滞判定）
+        # 换歌抖动抑制用（见 CHURN_HOLD）
+        self._pending_key = None       # 正在观察、还没落地的新曲目
+        self._pending_since = 0.0
+        self._key_ts = 0.0             # 当前曲目落地的时刻（monotonic）
+        self._churn_log_t = 0.0
+        self._churn_hits = 0           # 短时间连换几首（≥2 判定为「正在连换」）
         self._sess_log_t = 0.0         # 会话健康日志节流
+        self._last_smtc_ts = 0.0       # 上次读到可用 SMTC 会话的时刻（time.time）
+        self._title_hold_log_t = 0.0   # 「标题源被拦下」日志节流
+        self._title_hold_key = None    # 上次记过的那条被拦曲目（同曲不刷屏）
+        self._title_hold_since = 0.0   # 开始「保持画面等 SMTC」的时刻（monotonic）
+        # 媒体属性读取失败时要沿用的上一拍标题，以及失败日志节流。
+        # （缺了这两个初始化，第一条 RPC 失败就会抛 AttributeError。）
+        self._props_cache = None       # (sid, title, artist)
+        self._props_err_log_t = 0.0
+        self._dwell_log_t = 0.0        # 「换台冷却」拦截日志节流
         self._last_status = ""
         self._stall_log_t = 0.0        # 停摆诊断日志节流（2026-11-14）
         # WASAPI 真相源：SMTC 僵死（播放器还在放、状态却报 PAUSED 并停更位置）时兜底
@@ -1780,6 +2044,7 @@ class MediaWatcher(QObject):
         self._fallback = TitleProgressSource(self._audio)
         self._netease_rescue_t = 0.0   # 上次「elog 失联自愈重放」的时间戳（限频用）
         self._elog_state = "init"      # 降级源健康状态的上一拍（只在跳变时记日志）
+        self._elog_dead_logged = False # 「网易云进程已退出，丢弃旧快照」只记一次
         self._zombie = False           # 当前是否处于「SMTC 僵死、按音频活跃桥接」状态
         self._alive_streak = 0         # 连续探测到「音频仍在输出」的次数（防抖）
         # 反向桥接状态（判「真暂停」）：位置纹丝不动的起点 + 连续成立拍数
@@ -1812,6 +2077,10 @@ class MediaWatcher(QObject):
         # 「位置纹丝不动」的基准（让位判定用，与歌词时钟的僵死判定互不影响）
         self._hb_pos = None
         self._hb_since = 0.0
+        # 上一拍真正采用的位置与时刻：给 _pick_session 算「本机外推到哪了」，
+        # 用来压住另一条反复从 0 秒重开的会话（见 _pick_session 连续性一段）
+        self._last_pos_val = None
+        self._last_pos_mono = 0.0
         # 上一拍的 (sid, 是否在放)：用来识别「恢复播放」这一动作
         self._smtc_prev = None
         # 自动暂停上一个播放器（同播仲裁）：时间与去重键
@@ -1915,16 +2184,85 @@ class MediaWatcher(QObject):
             return None
 
     @staticmethod
-    def _pick_session(manager, last_source: str = "", probe=None):
+    def _pick_session(manager, last_source: str = "", probe=None,
+                      preferred=None, expect_pos=None, report=None):
         """选「活跃」会话，而非简单取第一个——规避幽灵会话（崩溃残留/重复启动）。
 
         优先级：正在播放 > 音乐类 App > 与上次同源（sticky）> 时间线更"新鲜"
         （last_updated_time 更近 = age 更小）。QQ音乐异常退出后 Windows 可能残留
         旧会话且永远不再更新，它的 position/status 都是死值；按新鲜度就能避开它。
+
+        ``preferred`` 是上一拍真正挂着的会话对象（WinRT 包装器可用 ``==``
+        比较底层对象）。同一 AUMID 可以有多个会话——实测 2026-12-14 12:23
+        开着两个「醉里音乐」实例，SMTC 里两条会话都叫 ``electron.exe``，
+        一首《七里香》123s、一首《我怀念的》47s。没有对象粘性时，每拍都按
+        「新鲜度」重排，两条会话轮流当选，位置在 123s / 47s 之间来回跳，
+        歌词于是每几秒重锚一次（用户看到的就是「播放和歌词对不上」）。
+        只要上一拍的会话还在、还在播，就继续用它。
         """
         sessions = list(manager.get_sessions())
         if not sessions:
             return None
+
+        def _playing(s) -> bool:
+            try:
+                return _status_name(s.get_playback_info().playback_status) == "PLAYING"
+            except Exception:
+                return False
+
+        def _note_multi(best_sess):
+            """同一 AUMID 多条会话时记账+提示（两条都在播＝用户侧会叠音）。
+
+            ⚠️ 必须挂在**两条返回路径**上：2026-12-15 00:16 实测两个「醉里音乐」
+            窗口同时在播，但下面的对象粘性分支是 early return，计数与提示全被跳过，
+            `multi_instance_count` 一直是 0 —— 界面不提示「多个实例在出声」，
+            回退保护也因此失效（那套逻辑看的就是这个计数）。
+            ⚠️ 本方法是 staticmethod，拿不到 MediaWatcher 实例：计数与日志由调用方
+            通过 `report(count, sid, same, playing)` 回调落账（2026-12-16 发版复核
+            发现这里曾写 `self.multi_instance_count` → NameError 被 except 吞掉，
+            计数从没生效）。
+            """
+            try:
+                best_sid = (best_sess.source_app_user_model_id or "").lower()
+                same = [t for t in sessions
+                        if (t.source_app_user_model_id or "").lower() == best_sid]
+                playing_same = [t for t in same if _playing(t)]
+                # 只有「多条会话且不止一条在出声」才提示：一条在播、另一条挂着
+                # 暂停的同名实例不会叠音，提示反而制造焦虑。
+                cnt = (len(same) if (len(same) > 1 and len(playing_same) > 1) else 0)
+                if report is not None:
+                    report(cnt, best_sid, len(same), len(playing_same))
+            except Exception:
+                pass
+
+        # ① 会话对象粘性：上一拍挂的那个会话还在，且没死 → 继续用它。
+        #    只在「同一 AUMID 有多条会话」时启用：单会话时按原有打分逻辑，
+        #    别的 App 起播该切过去还得切，不能被粘性拖住。
+        if preferred is not None:
+            try:
+                pref_sid = (preferred.source_app_user_model_id or "").lower()
+            except Exception:
+                pref_sid = ""
+            dup = [t for t in sessions
+                   if (t.source_app_user_model_id or "").lower() == pref_sid]
+            if pref_sid and len(dup) > 1:
+                for s in dup:
+                    try:
+                        if s != preferred:
+                            continue
+                    except Exception:
+                        break
+                    try:
+                        age = MediaWatcher._lut_age(s.get_timeline_properties())
+                    except Exception:
+                        age = -1.0
+                    if _playing(s) or age <= STALE_SESSION_AGE:
+                        if not _playing(s) and any(
+                                t != s and _playing(t) for t in dup):
+                            break
+                        _note_multi(s)
+                        return s
+                    break
 
         def score(s):
             try:
@@ -1958,23 +2296,86 @@ class MediaWatcher(QObject):
 
         sessions.sort(key=score, reverse=True)
         best = sessions[0]
+        # 位置连续性：2026-12-14 22:51 实测「醉里音乐」两个窗口，一个在稳定
+        # 放《晴天》（3.6→5.3→7.2…），另一个每秒换一首歌且位置永远是 0~3s
+        # （搁浅 3.6 → 简单爱 1.0 → 富士山下 0.0 → 晴天 0.4 …）。后者的时间线
+        # 永远最新鲜，按「新鲜度」打分每拍都赢，于是界面一秒换一首歌、位置
+        # 反复回 0，用户看到的就是「播放和歌词对不上」+ 歌词乱跳。
+        # 打分只看得到「新鲜度」，看不到「这首歌刚才已经放到哪了」——所以
+        # 这里补一条：正在跟的那条如果位置还在往前走（与本机外推差 ≤6s），
+        # 就别被其它会话顶掉。真要换歌时对方位置同样接近，或干脆找不到
+        # 连续的候选，这条规则自动失效，不会挡住正常切换。
+        if expect_pos is not None and expect_pos > 2.0:
+            cand = []
+            for s in sessions:
+                try:
+                    p = _to_seconds(s.get_timeline_properties().position)
+                except Exception:
+                    continue
+                d = abs(p - expect_pos)
+                if d <= 6.0 and _playing(s):
+                    cand.append((d, s))
+            if cand:
+                # 距外推最近的那条才算「还在放刚才那首」；同分时保留打分结果
+                cand.sort(key=lambda x: x[0])
+                best = cand[0][1]
         # 全是陈旧会话（例如播放器已经关闭、SMTC 只留下幽灵记录）时，
         # 返回 None 让界面进入「已就绪」，而不是挂着一个永不前进的 0.0s。
+        # 但**当前挂着的那个会话**例外：换歌/起播瞬间它的 last_updated_time
+        # 可能还是上一首的旧值（>90s），据此刻判空就会把在播的会话清掉，
+        # 下一拍再接回来——歌词与基准因此反复复位。交给主循环的迟滞分支处理。
         try:
             if MediaWatcher._lut_age(best.get_timeline_properties()) > STALE_SESSION_AGE:
-                return None
+                best_sid = (best.source_app_user_model_id or "").lower()
+                if not (last_source and best_sid == last_source.lower()):
+                    return None
         except Exception:
             pass
+        # 同一 AUMID 多个会话（同一播放器开了两个实例/两个窗口）时说明一次。
+        # 我们只能固定跟随其中一个；两个实例同时出声是用户侧的双轨叠音，
+        # 不是本应用在发声（桌面歌词本身不出声）。
+        _note_multi(best)
         return best
 
-    def _external_probe(self):
+    def _record_multi_instance(self, count: int, sid: str = "",
+                               same: int = 0, playing: int = 0):
+        """同一 AUMID 多条 SMTC 会话的计数与提示（`_pick_session` 的 report 回调）。
+
+        `multi_instance_count` 有两个消费方：正在播放页的「多个实例在出声」提示，
+        以及位置回退保护（多实例同时出声时的回退是另一条会话在放别的歌，不能
+        当成真 seek 对齐基准）。计数只在「多条会话且不止一条在出声」时非 0。
+        """
+        self.multi_instance_count = int(count or 0)
+        if not self.multi_instance_count:
+            return
+        try:
+            now_ts = time.time()
+            if now_ts - _MULTI_SESSION_LOG_T[0] > 600.0:
+                _MULTI_SESSION_LOG_T[0] = now_ts
+                log("检测到同一播放器有 %d 个 SMTC 会话（%s），其中 %d 个在播；"
+                    "已固定跟随一个，同时开多个实例会出现两条音轨叠放"
+                    % (same, sid or "-", playing))
+        except Exception:
+            pass
+
+    def _external_probe(self, smtc_alive: bool = False):
         """把两个降级源各轮询一次，返回 (网易云 info, 标题源 info)。
 
         「谁在播」的判断要基于当下数据，不能拿上一拍甚至更早的 engaged 当依据。
         轮询很便宜：无新字节时 elog 只是一次 stat，标题源受 SCAN_INTERVAL 限流。
+
+        ⚠️ 标题源要 EnumWindows + 跨进程读标题：2026-12-14 15:10 实测它在
+        EnumWindows 里被卡住 48 秒（播放器正狂换窗口），拿的是 user32 全局锁，
+        连绘制都被拖住 43 秒。SMTC 只要还活着（哪怕当前是 PAUSED），标题源就
+        没有用途 —— 此时直接跳过；只有 SMTC 彻底消失（播放器不支持/进程挂了）
+        才真扫窗口。调用方的 smtc_alive 还要覆盖「会话刚断几秒」的窗口。
         """
         out = []
         for source in (self._netease_log, self._fallback):
+            if (source is self._fallback and smtc_alive
+                    and not self._fallback.engaged):
+                out.append(None)
+                continue
             try:
                 out.append(source.poll())
             except Exception:
@@ -1988,7 +2389,11 @@ class MediaWatcher(QObject):
                         % (name, traceback.format_exc()))
                 out.append(None)
         self._note_elog_health()
-        return out[0], out[1]
+        info_netease, info_title = out[0], out[1]
+        # 客户端已退出时 elog 的旧快照不可信，见 _netease_snapshot_ok。
+        if info_netease and not self._netease_snapshot_ok():
+            info_netease = None
+        return info_netease, info_title
 
     def _note_elog_health(self):
         """把 elog 源的不可用/过期/恢复告诉上层（只在状态跳变时记一条）。
@@ -2080,24 +2485,43 @@ class MediaWatcher(QObject):
                     kernel32.CloseHandle(h)
 
             hit = []
+            alt = []      # 不可见窗口（托盘里/隐藏的迷你窗）作为退路
 
             @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
             def _collect(hwnd, _l):
-                if not user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
-                    return True
                 pid = ctypes.c_ulong()
                 user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd),
                                                ctypes.byref(pid))
                 if target and target in proc_name(pid.value):
-                    hit.append(int(hwnd or 0))
+                    tlen = int(user32.GetWindowTextLengthW(
+                        ctypes.c_void_p(hwnd)))
+                    if user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+                        # 可见窗口里也有 0 标题的辅助窗（阴影/提示/宿主窗），
+                        # 投给它们等于空放；按标题长度挑真正的主窗口。
+                        hit.append((tlen, int(hwnd or 0)))
+                    else:
+                        # 隐藏窗口里混着大量消息窗/子窗，优先挑有标题的那个
+                        alt.append((tlen, int(hwnd or 0)))
                 return True
 
             user32.EnumWindows(_collect, 0)
-            if not hit:
+            if hit:
+                hit.sort(reverse=True)
+                target_hwnd = hit[0][1]
+            elif alt:
+                # 实测 2026-12-13：网易云最小化到托盘后主窗口 IsWindowVisible
+                # 为假，原来直接判「没找到窗口」就放弃，于是它一直在旁边出声、
+                # 和醉里音乐叠在一起。隐藏窗口照样收得到 WM_APPCOMMAND。
+                alt.sort(reverse=True)
+                target_hwnd = alt[0][1]
+                log("自动暂停：%s 没有可见窗口，改投隐藏主窗口（共 %d 个，标题长 %d）"
+                    % (name, len(alt), alt[0][0]))
+            else:
                 log("自动暂停：没找到 %s 的窗口，跳过" % name)
                 return False
-            ok = bool(user32.PostMessageW(ctypes.c_void_p(hit[0]), WM_APPCOMMAND,
-                                          0, (APPCOMMAND_MEDIA_PLAY_PAUSE << 16)))
+            ok = bool(user32.PostMessageW(ctypes.c_void_p(target_hwnd),
+                                          WM_APPCOMMAND, 0,
+                                          (APPCOMMAND_MEDIA_PLAY_PAUSE << 16)))
             log("自动暂停：向 %s 发送播放/暂停（%s）"
                 % (name, "已投递" if ok else "投递失败"))
             return ok
@@ -2117,10 +2541,12 @@ class MediaWatcher(QObject):
             log("自动暂停失败（SMTC）:\n" + traceback.format_exc())
             return False
 
-    async def _external_poll(self) -> bool:
+    async def _external_poll(self) -> str:
         """SMTC 没有可用会话时的降级供数：网易云 elog → 窗口标题。
 
-        返回 True 表示本轮已由降级源供数，调用方**不得**再发 CLOSED/IDLE。
+        返回 ``"served"`` 表示本轮已由降级源供数，调用方**不得**再发 CLOSED/IDLE；
+        ``"held"`` 表示标题源被拦下（SMTC 刚失联、它报的是另一首歌），调用方应保持
+        当前画面几拍等 SMTC 恢复；``"none"`` 表示确实没有可用的降级源。
         这里刻意不复用 SMTC 那套僵死/反向桥接判定 —— 那些判据的输入本身就是
         SMTC 会话，降级源既没有 position 快照也没有 last_updated_time，
         它们的播放态已由各自内部（elog 事件 / WASAPI 活跃态）裁决过了。
@@ -2129,10 +2555,53 @@ class MediaWatcher(QObject):
         for source, prefix in ((self._netease_log, "neteaselog:"),
                                (self._fallback, "title:")):
             info = source.poll()
+            if info and prefix == "neteaselog:" and not self._netease_snapshot_ok():
+                # 网易云已经退出：这条快照不可能再更新，别拿它顶界面。
+                info = None
+            held = False
+            if info and prefix == "title:":
+                # 新接入的暂停曲目不许抢画面：窗口标题源只能证明「窗口还挂着」，
+                # 证明不了它是用户在听的那一首。暂停的 QQ 音乐窗口照样有标题，
+                # 而醉里音乐正在放（实测 2026-12-14 00:10 启动时就把《你的温度》
+                # 顶了上去）。已经在用标题源供数时除外 —— 那是同一首的暂停。
+                if (info.get("status") != "PLAYING"
+                        and not (self._last_source or "").startswith("title:")):
+                    held = True
+                    # 同一首暂停曲目只记一次：QQ 音乐停着不动时这条路每 2s 走一遍，
+                    # 按时间节流会变成「每分钟一条同样的日志，刷两小时」。
+                    _hk = (info.get("proc"), info.get("title"), info.get("artist"))
+                    if (_hk != self._title_hold_key
+                            or now_ts - self._title_hold_log_t > 600.0):
+                        self._title_hold_key = _hk
+                        self._title_hold_log_t = now_ts
+                        log("窗口标题源报「暂停」（%s：%r - %r）→ 不接管，"
+                            "等真正在播的那个或 SMTC 恢复"
+                            % (info["proc"], info["title"], info["artist"]))
+                    info = None
+                if info:
+                    ok, why = should_adopt_title_fallback(
+                        self._last_source, self._key, info,
+                        self._last_smtc_ts, now_ts)
+                    if not ok:
+                        held = True
+                        _hk = (info.get("proc"), info.get("title"),
+                               info.get("artist"))
+                        if (_hk != self._title_hold_key
+                                or now_ts - self._title_hold_log_t > 600.0):
+                            self._title_hold_key = _hk
+                            self._title_hold_log_t = now_ts
+                            log("SMTC 刚失联 %.1fs，窗口标题源报的是别的曲目"
+                                "（%s：%r - %r）→ 暂不接管，保持当前画面等 SMTC 恢复"
+                                % (now_ts - self._last_smtc_ts, info["proc"],
+                                   info["title"], info["artist"]))
+                        info = None
             if info:
                 await self._emit_external(info, prefix)
                 self._note_elog_health()
-                return True
+                return "served"
+            if held:
+                self._note_elog_health()
+                return "held"
         self._note_elog_health()
         # 两个降级源都没数：可能是 elog 事件漏了（网易云重启换了 pid、或发的是
         # 本源不认识的播放事件）。音频侧才是「真的在放」的独立证据 —— 网易云在
@@ -2145,18 +2614,60 @@ class MediaWatcher(QObject):
             self._note_elog_health()
             if info:
                 await self._emit_external(info, "neteaselog:")
-                return True
+                return "served"
+        return "none"
+
+    def _netease_snapshot_ok(self) -> bool:
+        """elog 快照还能不能信：网易云这个客户端到底还在不在。
+
+        没有暂停事件时 elog 的 ``playing`` 会永远是 True、位置被无限外推，
+        界面就会一直贴一首早就不在放的歌（实测 2026-12-13 21:37：用户在听
+        QQ 音乐/醉里音乐，歌词却是《睡前别想太多》）。判据按可靠性排序：
+        WASAPI 里还在出声 > elog 记的 pid 还活着 > 按进程名还找得到。
+        探测本身出错时一律当成「还在」，不做任何「已退出」判定。
+        """
+        if self._netease_audible():
+            self._elog_dead_logged = False
+            return True
+        try:
+            h = self._netease_log.health
+        except Exception:
+            return True         # 不是真的 elog 源（测试桩/替换实现），不插手
+        pid = str((h or {}).get("pid") or "")
+        if pid.isdigit():
+            alive = bool(_pid_image(pid))
+        else:
+            alive = _process_exists_like("cloudmusic", "netesound", "netease")
+        if alive:
+            self._elog_dead_logged = False
+            return True
+        if not getattr(self, "_elog_dead_logged", False):
+            self._elog_dead_logged = True
+            log("网易云已退出（elog pid %s），丢弃旧快照，交回 SMTC / 窗口标题源"
+                % (pid or "-"))
         return False
 
     def _netease_audible(self) -> bool:
-        """WASAPI 里 cloudmusic 是否正在输出音频。拿不准一律 False。"""
+        """WASAPI 里 cloudmusic 是否**真的在出声**（按进程电平）。拿不准一律 False。
+
+        只查「会话 ACTIVE」会把「暂停但会话还挂着」的网易云当成在播（设备电平
+        又被别的播放器撑着），于是它被选成「在播的那个」、界面切过去放一首
+        早就不在放的歌。按进程电平判断才区分得开。
+        """
         try:
+            if self._audio.is_active("cloudmusic.exe"):
+                return True
             table = self._audio.active_processes()
         except Exception:
             return False
+        # 部分构建进程名是 netesound/neteasecloudmusic：退一步按名字命中再问电平
         for proc, active in (table or {}).items():
-            if "cloudmusic" in str(proc).lower():
-                return bool(active)
+            name = str(proc).lower()
+            if active and ("cloudmusic" in name or name.startswith("netease")):
+                try:
+                    return bool(self._audio.is_active(name))
+                except Exception:
+                    return False
         return False
 
     async def _emit_external(self, info, prefix):
@@ -2172,6 +2683,7 @@ class MediaWatcher(QObject):
                 log("窗口标题源：进度按「观察到切歌起」计算；若本曲已放了一段时间，"
                     "整体偏差可用「歌词偏移」菜单校准，下次切歌自动归正")
             self._session_id = sid
+            self._empty_streak = 0
             self._last_source = sid
             self._last_switch_ts = time.time()
             self._key = None
@@ -2194,6 +2706,8 @@ class MediaWatcher(QObject):
         self._ext_playing = playing_now
         if key != self._key:
             self._key = key
+            self._key_ts = time.monotonic()   # 供 SMTC 侧的换歌抖动抑制对齐时间基准
+            self._pending_key = None
             # 降级源换歌以前完全不打日志，出问题只能靠猜「到底有没有换」。
             log("降级源换歌：%r - %r（%s）"
                 % (info["title"], info["artist"], sid))
@@ -2294,28 +2808,40 @@ class MediaWatcher(QObject):
                 self._poll_alive_ts = time.monotonic()   # 看门狗心跳
                 now = time.time()
                 now_mono = time.monotonic()
-                session = (self._pick_session(manager, self._last_source, self._audio)
+                # 本机外推位置：上一拍采用值 + 已经过去的时间（暂停时按不前进算）
+                expect_pos = None
+                if self._last_pos_val is not None:
+                    expect_pos = self._last_pos_val + max(
+                        0.0, now_mono - self._last_pos_mono)
+                session = (self._pick_session(manager, self._last_source,
+                                              self._audio,
+                                              preferred=self._session_obj,
+                                              expect_pos=expect_pos,
+                                              report=self._record_multi_instance)
                            if smtc_ok and manager is not None else None)
+                self._session_obj = session
                 # 「SMTC 里有会话」不等于「有东西在放」：播放器暂停/退出后会话
                 # 往往还挂着，QQ 音乐甚至会继续刷新时间线，`_pick_session` 要等它
                 # 陈旧 90 秒才丢。这期间若网易云正播（它不注册 SMTC，只在日志里），
                 # 界面就一直是上一个播放器 —— 实测用户看到「放的是网易云，界面还是
                 # QQ 音乐」，最长错 90 秒。这里让「真正在播的那个」优先。
                 if session is not None:
-                    ext_a, ext_b = self._external_probe()
-                    ext_playing = any(
-                        x and x.get("status") == "PLAYING"
-                        for x in (ext_a, ext_b))
-                    smtc_sid = session.source_app_user_model_id or ""
-                    was_dead = (self._smtc_dead_sid == smtc_sid)
-                    # 明确的「暂停 / 停止」要立刻让位，不等 2 秒保持期（2026-12-02
-                    # 报障「换了十几秒才切」）：保持期本来是躲换曲瞬间的空档，但用户
-                    # 亲手按了暂停、另一个平台已经在出声，再等就是纯粹的迟钝。
+                    # SMTC 刚断的几秒内也算「还活着」：标题源此刻去扫窗口最容易
+                    # 撞上播放器换窗口，把整进程拖进 EnumWindows 等锁（见 _external_probe）。
                     try:
                         smtc_raw = _status_name(
                             session.get_playback_info().playback_status)
                     except Exception:
                         smtc_raw = ""
+                    ext_a, ext_b = self._external_probe(
+                        smtc_alive=bool(
+                            session is not None
+                            or (time.time() - self._last_smtc_ts) < 8.0))
+                    ext_playing = any(
+                        x and x.get("status") == "PLAYING"
+                        for x in (ext_a, ext_b))
+                    smtc_sid = session.source_app_user_model_id or ""
+                    was_dead = (self._smtc_dead_sid == smtc_sid)
                     # 「位置不动 1.2 秒」也算已经暂停：QQ 音乐按了暂停仍报 PLAYING
                     try:
                         _pos_now = _to_seconds(session.get_timeline_properties().position)
@@ -2323,6 +2849,19 @@ class MediaWatcher(QObject):
                         _pos_now = None
                     self._hb_pos, self._hb_since, _stalled = _stall_track(
                         self._hb_pos, _pos_now, self._hb_since, now_mono)
+                    if _pos_now is not None:
+                        # 只记「往下走」的采样：回退值（另一条会话从 0 秒重开）
+                        # 不该把外推基准一起拉回去，否则连续性判定自己先失灵。
+                        if (self._last_pos_val is None
+                                or _pos_now >= self._last_pos_val - 2.0):
+                            self._last_pos_val = _pos_now
+                        elif (_pos_now <= self._last_pos_val - 20.0
+                                and not self.multi_instance_count):
+                            # 只有一个来源时的回退是真 seek / 重播，认它；
+                            # 多实例同时出声时的回退是另一条会话在放别的歌，
+                            # 认了就等于把基准拽回 0（正是要防的那件事）。
+                            self._last_pos_val = _pos_now
+                        self._last_pos_mono = now_mono
                     audible = self._session_audible(session, _stalled)
                     other_playing = ext_playing or self._netease_audible()
                     handover = _should_handover(audible, smtc_raw,
@@ -2382,11 +2921,46 @@ class MediaWatcher(QObject):
                         session = None
                 if session is None:
                     # 没有可用会话 ≠ 没在放歌：降级源供上数就不发 CLOSED
-                    if await self._external_poll():
+                    served = await self._external_poll()
+                    if served == "served":
+                        self._title_hold_since = 0.0
                         # 必须歇一拍再 continue：这条分支不经过循环末尾的 sleep，
                         # 直接重开一轮会变成忙转（实测 1 秒跑 12 轮、日志刷屏）。
                         await asyncio.sleep(_POLL_PLAYING)
                         continue
+                    if served == "held":
+                        # SMTC 刚失联、标题源报的是别的 App → 既别切过去，也别清空：
+                        # 保持上一拍的画面等 SMTC 回来（实测 18 秒后自己恢复）。
+                        # 但「保持」不能无限：真断供（或用户暂停了另一首）时，
+                        # 一直挂着上一首的歌词同样是错，超过 TITLE_HOLD_MAX 落回就绪。
+                        # 负值 = 这一轮「保持」已经判过超时，别再每秒重发 CLOSED。
+                        if self._title_hold_since > 0:
+                            if now_mono - self._title_hold_since > TITLE_HOLD_MAX:
+                                self._title_hold_since = -1.0
+                                log("SMTC/标题源持续无可用数据超过 %.0fs → 界面回到就绪"
+                                    % TITLE_HOLD_MAX)
+                                if self._had_session:
+                                    self._had_session = False
+                                    self._key = None
+                                    self._last_source = ""
+                                    self._session_id = ""
+                                    self.mediaChanged.emit(None)
+                                self.ticked.emit(0.0, 0.0, "CLOSED")
+                        elif self._title_hold_since == 0:
+                            self._title_hold_since = now_mono
+                        await asyncio.sleep(1.0)
+                        continue
+                    self._title_hold_since = 0.0
+                    # 换歌/起播瞬间 SMTC 会短暂查不到会话（实测 Electron 播放器）：
+                    # 一拍空就清掉会连带清歌词、清基准，下一拍又接回来。连空
+                    # EMPTY_RESET_POLLS 拍才判真断；这期间保持上一拍画面不动。
+                    if self._had_session or self._session_id != "":
+                        self._empty_streak += 1
+                        if self._empty_streak < EMPTY_RESET_POLLS:
+                            await asyncio.sleep(1.0)
+                            continue
+                    else:
+                        self._empty_streak = 0
                     if self._had_session:
                         self._had_session = False
                         self._key = None
@@ -2397,6 +2971,9 @@ class MediaWatcher(QObject):
                     await asyncio.sleep(1.0)
                     continue
                 sid = session.source_app_user_model_id or ""
+                # 记录「SMTC 还活着」的时刻：它短暂失败时窗口标题源要用这个时间
+                # 判断「现在能不能接管」（见 should_adopt_title_fallback）。
+                self._last_smtc_ts = time.time()
                 status = _status_name(session.get_playback_info().playback_status)
                 playing = status == "PLAYING"
                 # 恢复播放也算「用户刚点了这个播放器」：不记的话，两个平台一起放时
@@ -2457,10 +3034,30 @@ class MediaWatcher(QObject):
                 # 先读媒体元数据：浏览器里的视频页（抖音/B 站/YouTube 等）会作为
                 # HTML5 视频挂进 SMTC，标题是网页标题、没有歌手。它们不是歌曲，
                 # 不能进入歌词舞台——否则一开抖音，整个界面就变视频页面标题。
-                props = await asyncio.wait_for(
-                    session.try_get_media_properties_async(), 10.0)
-                title = props.title or ""
-                artist = props.artist or ""
+                # 这一次 WinRT 读属性在真机上会偶发失败（2026-12-13 23:31
+                # OSError [WinError -2147023170] 远程过程调用失败）：失败本身不该
+                # 把整轮打断、更不该因此清空界面，同一会话沿用上一拍的标题即可。
+                try:
+                    props = await asyncio.wait_for(
+                        session.try_get_media_properties_async(), 10.0)
+                    title = props.title or ""
+                    artist = props.artist or ""
+                except Exception:
+                    cached = self._props_cache
+                    if cached and cached[0] == sid:
+                        title, artist = cached[1], cached[2]
+                        if now - self._props_err_log_t > 10.0:
+                            self._props_err_log_t = now
+                            log("SMTC 媒体属性读取失败，沿用上一拍标题（%r - %r，%s）"
+                                % (title, artist, sid))
+                    else:
+                        if now - self._props_err_log_t > 10.0:
+                            self._props_err_log_t = now
+                            log("SMTC 媒体属性读取失败且没有可沿用的标题（%s），等一拍重试"
+                                % sid)
+                        await asyncio.sleep(0.5)
+                        continue
+                self._props_cache = (sid, title, artist)
                 if _is_ignored_media(title, artist, sid):
                     if self._had_session or self._session_id != "":
                         self._had_session = False
@@ -2492,6 +3089,16 @@ class MediaWatcher(QObject):
                     if (not playing
                             and self._session_id.startswith(("neteaselog:", "title:"))):
                         switching_blocked = True
+                    # 双方都在出声时不许「换台」：见 SESSION_SWITCH_MIN_DWELL。
+                    # 只在候选也在播放、且上一拍显示的是 PLAYING 时才拦，避免拖慢
+                    # 「停在 A、实际在 B 放」这种真接力。
+                    if (playing and self._last_status == "PLAYING"
+                            and (now - self._last_switch_ts) < SESSION_SWITCH_MIN_DWELL):
+                        switching_blocked = True
+                        if now - self._dwell_log_t > 2.0:
+                            self._dwell_log_t = now
+                            log("会话切换过快（%.1fs 内已切过），暂缓切到 %r"
+                                % (now - self._last_switch_ts, sid))
                     if switching_blocked:
                         if not playing and self._smtc_dead_sid != sid:
                             self._smtc_dead_sid = sid
@@ -2504,6 +3111,7 @@ class MediaWatcher(QObject):
                     log("SMTC 会话切换: %r -> %r（当前共 %d 个会话），复位歌词与基准"
                         % (self._session_id or "<none>", sid, n))
                     self._session_id = sid
+                    self._empty_streak = 0
                     self._last_source = sid
                     self._last_switch_ts = now
                     self._key = None
@@ -2519,7 +3127,25 @@ class MediaWatcher(QObject):
 
                 key = (title, artist)
                 if key != self._key:
+                    # 抖动抑制：上一首落地还不到 CHURN_HOLD 秒，新歌又来了 ⇒ 不落地，
+                    # 等这首自己稳够 CHURN_HOLD 秒再说（见 CHURN_HOLD 注释）。
+                    if self._key is not None and self._key_ts:
+                        now_m = time.monotonic()
+                        adopt, self._pending_key, self._pending_since, self._churn_hits = _churn_gate(
+                            self._key, self._key_ts, self._pending_key,
+                            self._pending_since, key, now_m, self._churn_hits)
+                        if not adopt:
+                            if now_m - self._churn_log_t > 5.0:
+                                self._churn_log_t = now_m
+                                log("换歌过快：%r 落地 %.1fs 后又报 %r，先不切显示，"
+                                    "等它稳定 %.1fs"
+                                    % (self._key[0] or "-", now_m - self._key_ts,
+                                       title or "-", CHURN_HOLD))
+                            await asyncio.sleep(0.25)
+                            continue
                     self._key = key
+                    self._key_ts = time.monotonic()
+                    self._pending_key = None
                     self._smtc_change_ts = time.time()   # 起播/换歌时刻（同播仲裁用）
                     payload = {
                         "title": title,
@@ -2595,9 +3221,16 @@ class MediaWatcher(QObject):
                 # 「位置变了但戳没变」按此刻算）。时长用 _sane_duration：
                 # 脏的 end_time 会让夹取把位置压回去（实测 QQ 音乐 30 分钟的
                 # 曲子只报 34.5s）。
+                # 倍速播放（QQ 音乐/网易云都支持 0.5~2x）时，位置推进速度不是 1.0。
+                # SMTC 的 playback_rate 就报的这个值；不传给时间轴层的话，歌词
+                # 会按 1x 外推，越放越偏（用户口径的「和歌词对不上」之一）。
+                try:
+                    _rate_val = float(getattr(tl, "playback_rate", 1.0) or 1.0)
+                except Exception:
+                    _rate_val = 1.0
                 pos = self._timeline.observe(
                     sid, raw_pos, self._lut_epoch(tl), _sane_duration(tl),
-                    status == "PLAYING", time.time())
+                    status == "PLAYING", time.time(), rate=_rate_val)
                 # 停摆诊断（2026-11-14）：「歌词看起来卡住」时用来分清真假停摆。
                 # 设备电平是唯一与播放器声明无关的证据：有声音却报暂停 = 僵死；
                 # 没声音 = 真停了（此时冻结才是对的）。只记日志，不改行为。
@@ -2636,3 +3269,4 @@ class MediaWatcher(QObject):
             except Exception:
                 log("poll error:\n" + traceback.format_exc())
                 await asyncio.sleep(1.5)
+

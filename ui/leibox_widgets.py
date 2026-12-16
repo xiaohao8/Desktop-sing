@@ -27,11 +27,13 @@ import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtCore import QEasingCurve
+from PySide6.QtCore import QEasingCurve, QObject
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
 )
-from PySide6.QtWidgets import QComboBox, QFrame, QPushButton, QSizePolicy, QSlider, QWidget
+from PySide6.QtWidgets import (
+    QComboBox, QFrame, QLabel, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget,
+)
 
 from ui import tints
 from ui.leibox import reduce_motion
@@ -256,6 +258,8 @@ def paint_nav_pill(p: QPainter, rect: QRectF, theme, accent: QColor, *, active: 
     dark = getattr(theme, "appearance", "dark") == "dark"
     key = "surface_hover" if dark else "surface_raised"
     fill = QColor(_tok(theme, key, "#1e1e24"))
+    # 轻微染入主题强调色：选中项在深/浅底上都能读出「当前页」，又不抢内容。
+    fill = mix(fill, QColor(accent), 0.14 if dark else 0.18)
     fill.setAlpha(int(fill.alpha() * active))
     p.setPen(Qt.NoPen)
     p.setBrush(fill)
@@ -333,7 +337,7 @@ class GlassNavButton(QPushButton):
         # 图标墨迹按 15px 反推方框：各字形在方框里的实际占比不同（play 62%、
         # 齿轮 73%、柱状图 62%），统一按 15px 出图才能和文字视觉对齐。
         _ratio = {"play": 0.62, "gear": 0.73, "settings": 0.73,
-                  "report": 0.62, "search": 0.55}
+                  "report": 0.62, "search": 0.55, "profile": 0.62}
         icon_gs = 15.0 / _ratio.get(self._icon_kind, 0.60)
         icon_r = QRectF(r.left() + 16, r.center().y() - icon_gs / 2,
                         icon_gs, icon_gs)
@@ -673,7 +677,7 @@ class StarSlider(QSlider):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(160)
+        self._anim.setDuration(220)  # PRISM 参考参数：约 220ms
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._anim.valueChanged.connect(self._set_squeeze)
         self._timer = QTimer(self)
@@ -1319,3 +1323,181 @@ class BlisterCombo(QComboBox):
             p.setPen(QPen(ink_of(self._accent, 200), 1.6))
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), rad - 1, rad - 1)
         p.end()
+
+
+# ---------------------------------------------------------------- 空态 / Toast
+
+class EmptyState(QFrame):
+    """PRISM 空态卡：柔和表面 + 标题/描述 + 可选操作入口。
+
+    用于报告/歌单/音乐库等页面在没有数据时替代空白区域，避免"一页空壳"。
+    """
+
+    action_clicked = Signal()
+
+    def __init__(self, parent=None, *, title: str = "", description: str = "",
+                 action_text: str = "", min_height: int = 200):
+        super().__init__(parent)
+        self._theme = None
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setMinimumHeight(int(min_height))
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 26, 28, 24)
+        root.setSpacing(8)
+        root.addStretch(1)
+        self._title_label = QLabel(title, self)
+        self._title_label.setObjectName("emptyTitle")
+        self._title_label.setAlignment(Qt.AlignCenter)
+        self._title_label.setFont(_font(self, 17, QFont.DemiBold))
+        root.addWidget(self._title_label)
+        self._desc_label = QLabel(description, self)
+        self._desc_label.setObjectName("emptyDesc")
+        self._desc_label.setAlignment(Qt.AlignCenter)
+        self._desc_label.setWordWrap(True)
+        self._desc_label.setFont(_font(self, 13))
+        self._desc_label.setVisible(bool(description))
+        root.addWidget(self._desc_label)
+        self._action = None
+        if action_text:
+            self._action = TactileButton(action_text, self)
+            self._action.clicked.connect(self.action_clicked.emit)
+            root.addSpacing(6)
+            root.addWidget(self._action, 0, Qt.AlignHCenter)
+        root.addStretch(1)
+        self._apply_text_color()
+
+    def set_text(self, title: str, description: str = "") -> None:
+        self._title_label.setText(title)
+        self._desc_label.setText(description)
+        self._desc_label.setVisible(bool(description))
+
+    def set_theme(self, theme) -> None:
+        self._theme = theme
+        if self._action is not None:
+            self._action.set_theme(theme)
+        self._apply_text_color()
+        self.update()
+
+    def _apply_text_color(self) -> None:
+        theme = resolve_theme(self, self._theme)
+        title = _tok(theme, "text", "#EDEDEF").name()
+        desc = _tok(theme, "text_muted", "#8E8E9A").name()
+        self._title_label.setStyleSheet("color: %s;" % title)
+        self._desc_label.setStyleSheet("color: %s;" % desc)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        theme = resolve_theme(self, self._theme)
+        r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        rad = float(getattr(theme, "r_card", 14) if theme is not None else 14)
+        p.setBrush(_tok(theme, "surface_raised", "#1E1E24"))
+        p.setPen(QPen(_tok(theme, "border", "#33363D"), 1))
+        p.drawRoundedRect(r, rad, rad)
+        p.end()
+
+
+class Toast(QFrame):
+    """单条提示条：父窗口顶部浮层，淡入 → 停留 → 淡出。"""
+
+    finished = Signal()
+
+    def __init__(self, parent, text: str, *, duration: int = 2600):
+        super().__init__(parent)
+        self._text = str(text)
+        self._duration = int(duration)
+        self._theme = None
+        self._opacity = 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setFont(_font(self, 13))
+        width = min(460, max(180, self.fontMetrics().horizontalAdvance(self._text) + 56))
+        self.resize(width, 42)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(180)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._set_opacity)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._fade_out)
+
+    def set_theme(self, theme) -> None:
+        self._theme = theme
+        self.update()
+
+    def _set_opacity(self, value) -> None:
+        self._opacity = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def start(self) -> None:
+        parent = self.parentWidget()
+        if parent is not None:
+            self.move(max(0, (parent.width() - self.width()) // 2), 16)
+        self.show()
+        self.raise_()
+        self._anim.stop()
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.start()
+        self._timer.start(self._duration)
+
+    def _fade_out(self) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._opacity)
+        self._anim.setEndValue(0.0)
+        self._anim.start()
+        self._anim.finished.connect(self._finish_once)
+
+    def _finish_once(self) -> None:
+        try:
+            self._anim.finished.disconnect(self._finish_once)
+        except (RuntimeError, TypeError):
+            pass
+        self.hide()
+        self.finished.emit()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(self._opacity)
+        theme = resolve_theme(self, self._theme)
+        r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        rad = min(21.0, r.height() / 2.0)
+        p.setBrush(_tok(theme, "surface_raised", "#1E1E24"))
+        p.setPen(QPen(_tok(theme, "border_strong", "#4A4A52"), 1))
+        p.drawRoundedRect(r, rad, rad)
+        p.setFont(self.font())
+        p.setPen(QPen(_tok(theme, "text", "#EDEDEF"), 1))
+        p.drawText(r.adjusted(20.0, 0.0, -20.0, 0.0),
+                   Qt.AlignVCenter | Qt.AlignLeft, self._text)
+        p.end()
+
+
+class ToastStack(QObject):
+    """提示队列：同一时刻只显示一条，自动排队消隐。"""
+
+    def __init__(self, host, parent=None):
+        super().__init__(parent or host)
+        self._host = host
+        self._queue: list = []
+        self._active = None
+
+    def push(self, text: str, duration: int = 2600) -> None:
+        self._queue.append((str(text), int(duration)))
+        self._next()
+
+    def _next(self) -> None:
+        if self._active is not None or not self._queue:
+            return
+        text, duration = self._queue.pop(0)
+        toast = Toast(self._host, text, duration=duration)
+        toast.finished.connect(lambda: self._on_finished(toast))
+        self._active = toast
+        toast.start()
+
+    def _on_finished(self, toast) -> None:
+        if self._active is toast:
+            self._active = None
+        toast.deleteLater()
+        QTimer.singleShot(120, self._next)

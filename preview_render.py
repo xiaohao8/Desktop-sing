@@ -87,7 +87,7 @@ def paint_into(p):
         ov._paint_controls(p)
 
 
-OUT = os.path.join(APP_DIR, "preview")
+OUT = os.environ.get("PREVIEW_OUT") or os.path.join(APP_DIR, "preview")
 os.makedirs(OUT, exist_ok=True)
 S = 2                                        # 2x 输出
 desk = QLinearGradient(0, 0, 1100, 600)      # 浅色桌面底（考验对比度）
@@ -248,6 +248,16 @@ for sv_style, sv_name in (("particle", "saver_particle"),
 # ---- 设置面板（抓完整内容，不只看视口）----
 ov._open_panel()
 pn = ov.panel
+if pn is None:
+    # 新版主窗口把设置面板挂在 SettingsPage 内；无主窗口的预览环境手动创建一份。
+    from ui.panels.settings import SettingsPanel as _SettingsPanel
+    pn = _SettingsPanel(ov)
+try:
+    from ui_theme import THEMES as _PREVIEW_THEMES
+    pn.set_theme(_PREVIEW_THEMES["ink"]["dark"])
+except Exception:
+    pass
+pn.setAttribute(Qt.WA_StyledBackground, True)
 pn.setGraphicsEffect(None)                   # 面板自带淡入用的透明度特效，抓图前去掉
 pn.ensurePolished()
 # 面板带滚动区，抓图时把窗口撑到内容全高，一次拍全（否则只能看到首屏）

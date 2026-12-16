@@ -333,8 +333,9 @@ check("嵌入设置页无残留 opacity effect",
       settings_panel.graphicsEffect() is None,
       settings_panel.graphicsEffect())
 theme_manager.set_reduce_motion(True)
-check("Reduce Motion 下设置面板动画时长为 0",
-      settings_panel._fade_duration() == 0, settings_panel._fade_duration())
+check("动效常开：设置面板动画时长仍为令牌值",
+      settings_panel._fade_duration() == theme.m_base,
+      (settings_panel._fade_duration(), theme.m_base))
 theme_manager.set_reduce_motion(False)
 
 settings_panel.set_content_accent(QColor("#FF0000"))

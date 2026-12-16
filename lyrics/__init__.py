@@ -107,6 +107,7 @@ from .fetch import (  # noqa: F401
     downgrade_to_lines,
     extract_accent,
     fetch_cover_image,
+    fetch_cover_with_retry,
     fetch_kugou_lyric,
     fetch_kugou_search,
     fetch_lrclib_candidates,

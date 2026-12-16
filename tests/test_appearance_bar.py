@@ -51,7 +51,7 @@ def test_controls_hug_card_right_edge(bar, width):
     inner = card.width() - card.layout().contentsMargins().right()
     combo = bar.findChild(QComboBox)
     seg = bar.findChild(QFrame, "segTrack")
-    swatch = bar.swatch_buttons["celadon"]
+    swatch = list(bar.swatch_buttons.values())[-1]
     assert abs(_right_edge(combo, card) - inner) <= 2, (width, _right_edge(combo, card), inner)
     assert abs(_right_edge(seg, card) - inner) <= 2, (width, _right_edge(seg, card), inner)
     assert abs(_right_edge(swatch, card) - inner) <= 2, (width, _right_edge(swatch, card), inner)
@@ -62,7 +62,7 @@ def test_rows_do_not_overlap(bar):
     QApplication.processEvents()
     combo = bar.findChild(QComboBox)
     seg = bar.findChild(QFrame, "segTrack")
-    swatch = bar.swatch_buttons["celadon"]
+    swatch = list(bar.swatch_buttons.values())[-1]
     # 三个控件分属不同的行容器，统一换算到 bar 坐标系再比较纵向顺序
     ys = [w.mapTo(bar, w.rect().topLeft()).y() for w in (seg, swatch, combo)]
     assert ys[0] < ys[1] < ys[2], (seg.y(), swatch.y(), combo.y(), ys)

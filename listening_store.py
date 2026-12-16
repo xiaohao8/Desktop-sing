@@ -252,6 +252,38 @@ class ListeningStore:
                 r["minutes"] = _fmt_minutes(r["seconds"])
             return rows[:max(1, int(limit))]
 
+    def track_summary(self, title: str, artist: str) -> dict | None:
+        """这一首在本机的收听小结；没听过返回 None（调用方据此隐藏整块）。
+
+        播放器左栏封面下方原来是一片空白。这里给的是**本机真实记录**，
+        不是第三方曲库的播放量：听过几次、累计多少分钟、最近哪天听的。
+        歌手为空时按标题兜底匹配（悬浮条/SMTC 有时拿不到歌手）。
+        """
+        want = _track_key(title, artist)
+        want_t = (title or "").strip().lower()
+        if not want_t:
+            return None
+        with self._lock:
+            seconds = 0.0
+            plays = 0
+            last = 0.0
+            days = set()
+            for s in self.data.get("sessions", []):
+                key = s.get("k") or _track_key(s.get("t", ""), s.get("a", ""))
+                same = key == want
+                if not same and not (artist or "").strip():
+                    same = (s.get("t", "").strip().lower() == want_t)
+                if not same:
+                    continue
+                seconds += float(s.get("s") or 0.0)
+                plays += int(s.get("n") or 0)
+                last = max(last, float(s.get("last") or 0.0))
+                days.add(s.get("d", ""))
+        if plays <= 0 and seconds <= 0:
+            return None
+        return {"plays": plays, "minutes": _fmt_minutes(seconds),
+                "days": len(days), "last": last}
+
     def stats(self, now: float | None = None) -> dict:
         now = float(now or time.time())
         today = _dt.datetime.fromtimestamp(now).date()

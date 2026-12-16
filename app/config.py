@@ -2,8 +2,24 @@
 """配置读写：损坏文件抢救 + 原子写。"""
 import json
 import os
+import platform
 
 from app.env import CONFIG_PATH, log
+
+
+def default_profile_nickname() -> str:
+    """「我的」默认昵称：优先设备名，取不到时用「本机」。"""
+    try:
+        name = platform.node().strip()
+    except Exception:
+        name = ""
+    return name or "本机"
+
+
+def get_profile_nickname(cfg: dict) -> str:
+    """读取昵称；旧配置没有该键时返回设备名（不写回、不重置其它键）。"""
+    value = str((cfg or {}).get("profile_nickname") or "").strip()
+    return value or default_profile_nickname()
 
 
 def _salvage_json(text: str) -> dict:

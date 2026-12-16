@@ -1,0 +1,241 @@
+{
+  "version": "1.0.0",
+  "source": "C:/Users/35436/Desktop/代码/UI/src/pages/Tokens.tsx",
+  "generated": "2026-12-09",
+  "base_hue": 74,
+  "primitive": {
+    "hue": {
+      "default": 74,
+      "ink": 35,
+      "celadon": 145,
+      "amber": 30,
+      "aurora": 168
+    },
+    "neutral": {
+      "ink_950": "#06070a",
+      "ink_900": "#090b0f",
+      "ink_850": "#0c0f14",
+      "ink_800": "#11151b",
+      "paper_050": "#f3f3ef",
+      "paper_100": "#ecece7",
+      "white": "#ffffff",
+      "black": "#000000"
+    },
+    "accent": {
+      "base": "hsl(74 92% 62%)",
+      "bright": "hsl(74 96% 72%)",
+      "dim": "hsl(74 92% 62% / 0.14)",
+      "line": "hsl(74 92% 62% / 0.34)",
+      "ink": "hsl(74 80% 7%)"
+    }
+  },
+  "semantic": {
+    "dark": {
+      "bg": "#06070a",
+      "bg-soft": "#090b0f",
+      "panel": "#0c0f14",
+      "panel-2": "#11151b",
+      "surface-raised": "#1E1E24",
+      "text": "#eef1f5",
+      "text-2": "#c3c9d3",
+      "muted": "#838c9a",
+      "faint": "#5c6470",
+      "line": "rgba(255,255,255,0.08)",
+      "line-2": "rgba(255,255,255,0.14)",
+      "line-3": "rgba(255,255,255,0.22)",
+      "accent": "hsl(74 92% 62%)",
+      "accent-bright": "hsl(74 96% 72%)",
+      "accent-dim": "hsl(74 92% 62% / 0.14)",
+      "accent-line": "hsl(74 92% 62% / 0.34)",
+      "accent-text": "hsl(74 92% 62%)",
+      "accent-ink": "hsl(74 80% 7%)",
+      "glass": "rgba(12,15,20,0.62)"
+    },
+    "light": {
+      "bg": "#f3f3ef",
+      "bg-soft": "#ecece7",
+      "panel": "#ffffff",
+      "panel-2": "#f8f8f5",
+      "surface-raised": "#FFFFFF",
+      "text": "#101114",
+      "text-2": "#33363d",
+      "muted": "#646a74",
+      "faint": "#8b919b",
+      "line": "rgba(12,14,18,0.1)",
+      "line-2": "rgba(12,14,18,0.16)",
+      "line-3": "rgba(12,14,18,0.3)",
+      "accent": "hsl(74 92% 62%)",
+      "accent-bright": "hsl(74 96% 72%)",
+      "accent-dim": "hsl(74 92% 62% / 0.14)",
+      "accent-line": "hsl(74 92% 62% / 0.34)",
+      "accent-text": "hsl(74 64% 27%)",
+      "accent-ink": "hsl(74 80% 10%)",
+      "glass": "rgba(255,255,255,0.72)"
+    }
+  },
+  "themes": {
+    "ink": {
+      "dark": {
+        "accent_fill": "#D8A657",
+        "accent_text": "#E8B96C",
+        "accent_hover": "#E4B368",
+        "accent_pressed": "#C08F44",
+        "on_accent": "#17120A",
+        "accent_soft": "rgba(216,166,87,.16)"
+      },
+      "light": {
+        "accent_fill": "#C2421F",
+        "accent_text": "#A93618",
+        "accent_hover": "#A9341A",
+        "accent_pressed": "#8F2B16",
+        "on_accent": "#FFF8EF",
+        "accent_soft": "rgba(194,66,31,.12)"
+      }
+    },
+    "celadon": {
+      "dark": {
+        "accent_fill": "#D8A657",
+        "accent_text": "#E8B96C",
+        "accent_hover": "#E4B368",
+        "accent_pressed": "#C08F44",
+        "on_accent": "#17120A",
+        "accent_soft": "rgba(216,166,87,.16)"
+      },
+      "light": {
+        "accent_fill": "#8C3F1D",
+        "accent_text": "#6F2F13",
+        "accent_hover": "#A34C28",
+        "accent_pressed": "#6F2F13",
+        "on_accent": "#FFF8EF",
+        "accent_soft": "rgba(140,63,29,.12)"
+      }
+    },
+    "amber": {
+      "dark": {
+        "accent_fill": "#D9912F",
+        "accent_text": "#E8A33D",
+        "accent_hover": "#E8A33D",
+        "accent_pressed": "#C77F22",
+        "on_accent": "#1E1304",
+        "accent_soft": "rgba(217,145,47,.18)"
+      },
+      "light": {
+        "accent_fill": "#9A5B00",
+        "accent_text": "#7D4900",
+        "accent_hover": "#7D4900",
+        "accent_pressed": "#653A00",
+        "on_accent": "#FFF8EC",
+        "accent_soft": "rgba(154,91,0,.13)"
+      }
+    },
+    "aurora": {
+      "dark": {
+        "accent_fill": "#00FFC2",
+        "accent_text": "#00FFC2",
+        "accent_hover": "#33FFD0",
+        "accent_pressed": "#00D9A6",
+        "on_accent": "#062018",
+        "accent_soft": "rgba(0,255,194,.14)"
+      },
+      "light": {
+        "accent_fill": "#00C79A",
+        "accent_text": "#007A5C",
+        "accent_hover": "#00B78D",
+        "accent_pressed": "#00A57F",
+        "on_accent": "#062018",
+        "accent_soft": "rgba(0,199,154,.12)"
+      }
+    }
+  },
+  "shape": {
+    "radius-scale": 1.0,
+    "r-xs": 6,
+    "r-sm": 10,
+    "r-md": 14,
+    "r-lg": 20,
+    "r-xl": 28,
+    "r-pill": 999
+  },
+  "rhythm": {
+    "density": 1.0,
+    "space": 4
+  },
+  "motion": {
+    "scale": 1.0,
+    "dur1": 120,
+    "dur2": 220,
+    "dur3": 420,
+    "dur4": 760,
+    "ease-out": "cubic-bezier(0.16, 1, 0.3, 1)",
+    "ease-spring": "cubic-bezier(0.34, 1.56, 0.64, 1)"
+  },
+  "typography": {
+    "fs-1": 12,
+    "fs-02": 13,
+    "fs-0": 14,
+    "fs-1x": 15,
+    "fs-2": 18,
+    "fs-3": 28,
+    "fs-4": 46,
+    "fs-5": 86
+  },
+  "component": {
+    "button-primary": {
+      "background": "semantic:accent",
+      "foreground": "semantic:accent-text",
+      "radius": "shape:r-sm",
+      "duration": "motion:dur2"
+    },
+    "nav-pill": {
+      "background": "semantic:accent-dim",
+      "foreground": "semantic:text",
+      "radius": "shape:r-pill",
+      "duration": "motion:dur2"
+    },
+    "switch-track": {
+      "background": "semantic:surface-raised",
+      "accent": "semantic:accent",
+      "duration": "motion:dur1"
+    },
+    "toast": {
+      "background": "semantic:panel",
+      "foreground": "semantic:text",
+      "radius": "shape:r-md",
+      "duration": "motion:dur2"
+    },
+    "empty-state": {
+      "background": "semantic:bg-soft",
+      "foreground": "semantic:muted",
+      "radius": "shape:r-lg"
+    },
+    "progress-ribbon": {
+      "foreground": "semantic:accent",
+      "track": "semantic:line",
+      "duration": "motion:dur1"
+    }
+  },
+  "contrast": {
+    "dark": {
+      "textOnBg": 17.91,
+      "accentTextOnBg": 9.73,
+      "inkOnAccent": 8.06
+    },
+    "light": {
+      "textOnBg": 16.86,
+      "accentTextOnBg": 7.14,
+      "inkOnAccent": 7.92
+    },
+    "aurora": {
+      "dark": {
+        "textOnBg": 17.21,
+        "accentTextOnBg": 14.35,
+        "inkOnAccent": 13.1
+      },
+      "light": {
+        "textOnBg": 17.09,
+        "accentTextOnBg": 4.83,
+        "inkOnAccent": 7.85
+      }
+    }
+  }
+}

@@ -5,6 +5,7 @@
 避免子模块为了一个路径或 log() 反向 import 上帝文件。
 """
 import os
+import queue
 import threading
 import time
 
@@ -20,7 +21,20 @@ os.makedirs(CACHE_DIR, exist_ok=True)
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
-_log_lock = threading.Lock()
+_log_lock = threading.Lock()          # 只给写盘线程用
+_log_q: "queue.Queue[str]" = queue.Queue(maxsize=4000)
+_log_writer = None
+_log_writer_guard = threading.Lock()
+_log_dropped = 0
+
+
+# 主线程「正在干什么」：卡死时 stall.log 里带上这一项，比线程栈更直观。
+# 用单元素列表而不是模块级变量重绑定，读写都不需要锁。
+UI_PHASE = ["idle"]
+
+
+def set_phase(name: str):
+    UI_PHASE[0] = name
 
 
 def log_path() -> str:
@@ -54,13 +68,81 @@ def _rotate_if_needed(path: str, limit: int = LOG_LIMIT_BYTES):
         return False
 
 
-def log(msg: str):
-    with _log_lock:
-        path = log_path()
-        _rotate_if_needed(path)
+def _ensure_writer():
+    """懒启动写盘线程：日志 IO 永远不在调用方线程上做。"""
+    global _log_writer
+    if _log_writer is not None:
+        return _log_writer
+    with _log_writer_guard:
+        if _log_writer is None:
+            t = threading.Thread(target=_writer_loop, name="log-writer",
+                                 daemon=True)
+            t.start()
+            _log_writer = t
+            try:
+                import atexit
+                atexit.register(lambda: flush_log(0.6))
+            except Exception:
+                pass
+    return _log_writer
+
+
+def _writer_loop():
+    while True:
+        line = _log_q.get()
+        if line is None:
+            return
+        batch = [line]
         try:
+            while len(batch) < 400:
+                batch.append(_log_q.get_nowait())
+        except queue.Empty:
+            pass
+        path = log_path()
+        with _log_lock:
+            _rotate_if_needed(path)
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write("".join(batch))
+            except OSError:
+                pass
+
+
+def flush_log(timeout: float = 2.0) -> bool:
+    """等队列排空（测试 / 退出前用）。返回 True 表示确实写完了。"""
+    if _log_writer is None:
+        return True
+    end = time.monotonic() + max(0.0, timeout)
+    while time.monotonic() < end:
+        if _log_q.empty():
+            time.sleep(0.02)          # 让写盘线程把最后一批落下去
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def log(msg: str):
+    """记一条日志。
+
+    ⚠️ 2026-12-14 23:08 真机：主线程卡死 51s 期间 `log()` 全部阻塞——单把全局锁
+    包着 open/write，只要有一条线程在写盘时被 AV/索引服务卡住，**所有**线程
+    （含 UI 线程）就一起排队，界面表现成「假死」。现在改成入队即返回，真正的
+    IO 交给 log-writer 线程；队列满了宁可丢日志，也不许拖住调用方。
+    """
+    global _log_dropped
+    line = "[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg)
+    try:
+        _ensure_writer()
+        _log_q.put_nowait(line)
+    except queue.Full:
+        _log_dropped += 1
+    except Exception:
+        # 连线程都起不来（极端情况）：退回同步写，至少不丢这一条
+        try:
+            path = log_path()
+            _rotate_if_needed(path)
             with open(path, "a", encoding="utf-8") as f:
-                f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+                f.write(line)
         except OSError:
             pass
 

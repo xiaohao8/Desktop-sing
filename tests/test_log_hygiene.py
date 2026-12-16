@@ -13,6 +13,8 @@ def test_log_path_honours_override(tmp_path, monkeypatch):
     target = tmp_path / "custom.log"
     monkeypatch.setenv("DS_LOG_FILE", str(target))
     env.log("hello")
+    # 日志改成「入队即返回、写盘交给 log-writer 线程」后，断言前要先等落盘
+    assert env.flush_log(2.0) is True
     assert target.exists()
     assert "hello" in target.read_text(encoding="utf-8")
 

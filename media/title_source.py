@@ -35,6 +35,8 @@ import re
 import time
 from ctypes import wintypes
 
+from app.env import log
+
 
 # 进程名（小写、无 .exe）→ 标题里曲名与歌手的排列顺序。
 # 只收录「确定是音乐播放器」的进程：浏览器也会挂标题，但网页视频不该进歌词舞台。
@@ -55,7 +57,7 @@ _JUNK_MARKS = (
 # 分隔符要求两侧都有空白：避免把 "Loves Me Not-Taylor" 这类切错
 _SEP_RE = re.compile(r"\s+[-\u2013\u2014]\s+")
 
-SCAN_INTERVAL = 1.0     # 秒：标题轮询节奏（进度不依赖它，靠墙钟连续推进）
+SCAN_INTERVAL = 2.0     # 秒：标题轮询节奏（进度不依赖它，靠墙钟连续推进）
 GONE_AFTER = 8.0        # 秒：连续读不到合格标题就认为这个源消失了
 
 _user32 = None
@@ -187,17 +189,50 @@ class TitleProgressSource:
         self._playing = False
         self._next_scan = 0.0
         self._last_seen = 0.0
+        # 枚举窗口偶尔会被系统卡住（2026-12-14：48 秒）。慢一次就退避一段，
+        # 别让它每拍都去撞同一堵墙。
+        self._scan_penalty = 0.0
+        self._slow_log_t = 0.0
 
     # ---------- 内部 ----------
+    def _playing_proc(self, name):
+        """这个进程此刻是否真的在出声（按进程会话电平，探针拿不准时 False）。"""
+        try:
+            return bool(self._audio.is_active(name + ".exe"))
+        except Exception:
+            return False
+
     def _scan(self):
+        """挑一个「曲目 + 谁在出声」的组合。
+
+        以前的实现按 EnumWindows 顺序返回**第一个**合格标题：QQ 音乐最小化挂着
+        《你的温度》、网易云在放时，仍会选中 QQ 并把界面锁在那首歌上（实测
+        2026-12-13：pause 的 QQ 会话曾被设备电平误判成在播）。现在先收集全部
+        候选，优先挑真的在出声的那个；都拿不准时保持当前进程，避免一秒一换。
+        """
+        cands = []
         for _pid, name, title in _top_level_titles():
             order = _TITLE_ORDER.get(name)
             if not order:
                 continue
             parsed = parse_media_title(title, order)
             if parsed:
-                return name, parsed[0], parsed[1]
-        return None
+                cands.append((name, parsed[0], parsed[1],
+                              self._playing_proc(name)))
+        if not cands:
+            return None
+        playing_any = any(c[3] for c in cands)
+        # 当前进程仍合格、且不是「它在静音、别人在放」→ 保持，别来回换
+        for c in cands:
+            if c[0] == self._proc and (c[3] or not playing_any):
+                return c[0], c[1], c[2]
+        for c in cands:
+            if c[3]:
+                return c[0], c[1], c[2]
+        for c in cands:
+            if c[0] == self._proc:
+                return c[0], c[1], c[2]
+        return cands[0][0], cands[0][1], cands[0][2]
 
     def _rebase(self, now):
         """把当前推算位置固化为新的同步点。"""
@@ -229,7 +264,20 @@ class TitleProgressSource:
         now = time.monotonic()
         if now >= self._next_scan:
             self._next_scan = now + SCAN_INTERVAL
+            t0 = time.monotonic()
             found = self._scan()
+            cost = time.monotonic() - t0
+            if cost > 1.2:
+                # 指数退避 1→2→4→8 秒；正常一次扫描只有毫秒级
+                self._scan_penalty = min(
+                    8.0, max(1.0, self._scan_penalty * 2.0))
+                self._next_scan = time.monotonic() + self._scan_penalty
+                if time.time() - self._slow_log_t > 30.0:
+                    self._slow_log_t = time.time()
+                    log("标题源扫描异常缓慢：%.1fs（退避 %.0fs）"
+                        % (cost, self._scan_penalty))
+            else:
+                self._scan_penalty = 0.0
             if found:
                 proc, title, artist = found
                 if proc != self._proc or (title, artist) != (self._title, self._artist):

@@ -15,6 +15,9 @@ class WindowShell(QObject):
         self.overlay = overlay
         self.player = None
         self._player_factory = player_factory or self._create_player
+        # 关掉播放器再打开时回到上次那一页（此前每次都跳回「正在播放」，
+        # 在设置里调完色、切迷你条再回来，得重新点一次设置）。
+        self._last_page = "now"
 
     def _create_player(self):
         from lyrics_view import MainPlayerWindow
@@ -29,6 +32,7 @@ class WindowShell(QObject):
                 self.overlay.main_player = player
                 player.closed.connect(self._on_player_closed)
                 player.show()
+                self._restore_page(player)
                 self.player_opened.emit()
                 return player
             if self.player.isMinimized():
@@ -56,8 +60,24 @@ class WindowShell(QObject):
                 pass
             return None
 
+    def _restore_page(self, player):
+        """重开窗口时落回上次浏览的页面；歌单页无用户入口，一律回正在播放。"""
+        page = self._last_page
+        if page in ("", "now", "history"):
+            return
+        try:
+            player.navigate(page)
+        except Exception:
+            import traceback
+
+            from lyrics_overlay import log
+
+            log("restore player page failed:\n" + traceback.format_exc())
+
     def _on_player_closed(self):
         player, self.player = self.player, None
+        if player is not None:
+            self._last_page = getattr(player, "_page", "now") or "now"
         self.overlay.main_player = None
         if player is not None:
             player.deleteLater()

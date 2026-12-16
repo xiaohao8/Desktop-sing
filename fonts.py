@@ -48,23 +48,6 @@ FONT_LIBRARY = [
                 ["https://cdn.jsdelivr.net/gh/muzihuaner/txfont@main/DingTalk%20JinBuTi.ttf",
                  "https://ghfast.top/https://github.com/muzihuaner/txfont/raw/main/DingTalk%20JinBuTi.ttf",
                  "https://ghproxy.net/https://github.com/muzihuaner/txfont/raw/main/DingTalk%20JinBuTi.ttf"])]},
-    {"id": "alibaba", "name": "阿里巴巴普惠体 3.0", "mb": 17.0,
-     "note": "阿里官方免费商用，中英文兼顾，字重齐全",
-     "files": [("AlibabaPuHuiTi-3-55-Regular.ttf",
-                # 2026-11-23 实测：两个 GitHub 代理都超时，jsDelivr 可直连。
-                ["https://cdn.jsdelivr.net/gh/hongzhi725/AlibabaPuHuiTi@main/font/"
-                 "AlibabaPuHuiTi/AlibabaPuHuiTi-3-55-Regular/AlibabaPuHuiTi-3-55-Regular.ttf",
-                 "https://ghfast.top/https://github.com/hongzhi725/AlibabaPuHuiTi/raw/main/font/"
-                 "AlibabaPuHuiTi/AlibabaPuHuiTi-3-55-Regular/AlibabaPuHuiTi-3-55-Regular.ttf",
-                 "https://ghproxy.net/https://github.com/hongzhi725/AlibabaPuHuiTi/raw/main/font/"
-                 "AlibabaPuHuiTi/AlibabaPuHuiTi-3-55-Regular/AlibabaPuHuiTi-3-55-Regular.ttf"]),
-               ("AlibabaPuHuiTi-3-65-Medium.ttf",
-                ["https://cdn.jsdelivr.net/gh/hongzhi725/AlibabaPuHuiTi@main/font/"
-                 "AlibabaPuHuiTi/AlibabaPuHuiTi-3-65-Medium/AlibabaPuHuiTi-3-65-Medium.ttf",
-                 "https://ghfast.top/https://github.com/hongzhi725/AlibabaPuHuiTi/raw/main/font/"
-                 "AlibabaPuHuiTi/AlibabaPuHuiTi-3-65-Medium/AlibabaPuHuiTi-3-65-Medium.ttf",
-                 "https://ghproxy.net/https://github.com/hongzhi725/AlibabaPuHuiTi/raw/main/font/"
-                 "AlibabaPuHuiTi/AlibabaPuHuiTi-3-65-Medium/AlibabaPuHuiTi-3-65-Medium.ttf"])]},
     {"id": "noto", "name": "思源黑体 / Noto Sans SC", "mb": 17.8,
      "note": "开源 SIL OFL，字形规整，屏幕阅读性极佳",
      "files": [("NotoSansSC-VF.ttf",
@@ -75,28 +58,12 @@ FONT_LIBRARY = [
                   "notosanssc/NotoSansSC%5Bwght%5D.ttf",
                   "https://ghproxy.net/https://raw.githubusercontent.com/google/fonts/main/ofl/"
                   "notosanssc/NotoSansSC%5Bwght%5D.ttf"])]},
-    {"id": "wenkai", "name": "霞鹜文楷", "mb": 25.6,
-     "note": "开源 SIL OFL，手写楷体气质，适合抒情慢歌",
-     "files": [("LXGWWenKai-Regular.ttf",
-                # All mirrors must serve the exact same 1.520 file: the pinned
-                # SHA256 is part of the download contract. Mixing in a newer
-                # release makes otherwise valid mirrors fail hash verification.
-                ["https://github.com/lxgw/LxgwWenKai/releases/download/v1.520/"
-                 "LXGWWenKai-Regular.ttf",
-                 "https://ghfast.top/https://github.com/lxgw/LxgwWenKai/releases/download/"
-                 "v1.520/LXGWWenKai-Regular.ttf"])],
-     "sha256": "8d6ba638ac9553413354cfaab97637c1cd778444e259441ea1e5f8fb2c697fba"},
-    {"id": "smiley", "name": "得意黑", "mb": 5.8,
-     "note": "开源 SIL OFL，强对比斜体美术字，很抓眼",
-     "files": [("smiley-sans-v2.0.1.zip",
-                # GitHub Release 的直链才是 5.8 MB 原 ZIP。ghproxy.net 会把
-                # 二进制 Release 改写成 HTML（实测仅 2.5 MB），哈希必然不符；
-                # 不要把它放回来，否则用户会先下到假文件再回退。
-                ["https://github.com/atelier-anchor/smiley-sans/releases/download/"
-                 "v2.0.1/smiley-sans-v2.0.1.zip"])],
-     "member": "SmileySans-Oblique.ttf",
-     "sha256": "b447d7e781f08bc95c4c9f23ba71ed2b8ebb639aa7184485c71c4ca5afcd25c4"},
 ]
+
+
+def allowed_font_ids() -> tuple:
+    """随包分发/一键下载的字体白名单：仅 Noto Sans SC + 钉钉进步体。"""
+    return ("noto", "dingtalk")
 
 
 
@@ -170,10 +137,7 @@ def _font_payload_sha256(path, preferred_name=""):
 # 已加载族名 → 字体库条目的匹配关键词（字体厂商命名差异大，用关键词兜住）
 FONT_MATCH = {
     "dingtalk": ("dingtalk", "钉钉"),
-    "alibaba": ("alibaba", "puhuiti", "普惠"),
     "noto": ("noto", "source han", "思源"),
-    "wenkai": ("lxgw", "wenkai", "文楷"),
-    "smiley": ("smiley", "得意"),
 }
 
 
@@ -340,13 +304,23 @@ def font_library_state() -> dict:
     return state
 
 
-def download_font(entry: dict, on_progress=None) -> list:
+def download_font(entry, on_progress=None) -> list:
     """下载并安装字体库条目，返回加载到的族名。on_progress(done, total, name)
 
     每个文件按「主 CDN → 国内镜像」顺序逐个尝试，主站/镜像整体失败才换下一个镜像；
     已在本地且大小正常的文件直接跳过，不会重复下载。
+
+    ``entry`` 可为条目 dict 或条目 id（字符串）；只允许白名单字体
+    （Noto Sans SC / 钉钉进步体），其它一律拒绝。
     """
     import zipfile
+    if isinstance(entry, str):
+        matched = next((e for e in FONT_LIBRARY if e["id"] == entry), None)
+        if matched is None:
+            raise ValueError("未知字体条目: %s" % entry)
+        entry = matched
+    if not isinstance(entry, dict) or entry.get("id") not in allowed_font_ids():
+        raise ValueError("字体不在允许清单: %r" % (entry,))
     os.makedirs(USER_FONT_DIR, exist_ok=True)
     families = []
     for fname, urls in entry["files"]:
@@ -359,16 +333,23 @@ def download_font(entry: dict, on_progress=None) -> list:
             tmp = dst + ".part"
             fetched = False
             exc_hint = ""
+            budget_until = time.monotonic() + 25.0   # 整个文件所有镜像的总预算
             for url in urls:
                 if not _font_url_allowed(url):
                     exc_hint = "来源不在白名单，已拒绝: %s" % url
                     log("字体来源拒绝 %s (%s)" % (fname, url))
                     continue
                 for attempt in range(2):
+                    if time.monotonic() > budget_until:
+                        exc_hint = "字体下载总耗时超过 25s，放弃本轮"
+                        log("字体下载超时放弃 %s（%s）" % (fname, exc_hint))
+                        break
                     try:
                         req = urllib.request.Request(
                             url, headers={"User-Agent": BROWSER_UA})
-                        with urllib.request.urlopen(req, timeout=90) as r:
+                        # 原值 90s：国内镜像被墙时一次 read 就能挂 90 秒，设置页
+                        # 会像死掉一样（2026-12-14 smoke 实测卡 5 分钟以上）。
+                        with urllib.request.urlopen(req, timeout=15) as r:
                             total = int(r.headers.get("Content-Length") or 0)
                             done = 0
                             with open(tmp, "wb") as f:

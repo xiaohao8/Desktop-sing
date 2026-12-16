@@ -73,9 +73,9 @@ themes = [
     for theme in variants.values()
 ]
 
-ck("released themes", T.RELEASED_THEME_IDS == ("ink", "celadon", "amber"), T.RELEASED_THEME_IDS)
+ck("released themes", T.RELEASED_THEME_IDS == ("ink", "celadon", "amber", "aurora"), T.RELEASED_THEME_IDS)
 ck("no experimental themes", T.EXPERIMENTAL_THEME_IDS == (), T.EXPERIMENTAL_THEME_IDS)
-ck("three themes x two appearances", len(themes) == 6, len(themes))
+ck("four themes x two appearances", len(themes) == 8, len(themes))
 
 for theme in themes:
     ck(
@@ -293,18 +293,19 @@ ck("manager explicit appearance", manager.current().appearance == "dark",
 
 before = len(emissions)
 manager.set_reduce_motion(True)
-ck("manager emits on reduce motion", len(emissions) == before + 1, len(emissions))
-ck("manager reduce motion zeroes durations",
-   manager.duration("m_fast") == 0 and manager.duration("m_base") == 0,
+ck("动效常开：set_reduce_motion 不触发重绘",
+   len(emissions) == before, len(emissions))
+ck("动效常开：时长仍为令牌值",
+   manager.duration("m_fast") == 120 and manager.duration("m_base") == 180,
    (manager.duration("m_fast"), manager.duration("m_base")))
 manager.set_reduce_motion(False)
-ck("manager restores durations", manager.duration("m_base") == 180,
+ck("动效常开：关闭后仍为令牌值", manager.duration("m_base") == 180,
    manager.duration("m_base"))
 
 original_system_animations = T.system_animations_enabled
 T.system_animations_enabled = lambda: False
 following = T.ThemeManager(reduce_motion=None)
-ck("manager follows Windows animations", following.reduce_motion() is True,
+ck("系统减少动画不影响应用动效", following.reduce_motion() is False,
    following.reduce_motion())
 T.system_animations_enabled = original_system_animations
 
@@ -333,8 +334,8 @@ for theme in themes:
        "border-left" not in qss)
     ck(f"{theme.id}/{theme.appearance}: v3 cards are flat (no gradient)",
        "qlineargradient" not in qss and "qradialgradient" not in qss)
-    ck(f"{theme.id}/{theme.appearance}: v3 playbar is a flat transport strip",
-       "QFrame#playbar { background: transparent; border: none; }" in qss)
+    ck(f"{theme.id}/{theme.appearance}: playbar is a floating glass strip",
+       "QFrame#playbar { background: %s; border: 1px solid %s;" % (theme.glass_fill, theme.glass_border) in qss)
     ck(f"{theme.id}/{theme.appearance}: nav checked sits on a sunken row",
        "QPushButton#nav:checked { background: %s;" % theme.surface_sunken in qss)
     ck(f"{theme.id}/{theme.appearance}: appearance group is a flat section",

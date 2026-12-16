@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import os
+import sys
 import threading
 import traceback
 
@@ -17,14 +19,14 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QGraphicsOpacityEffect,
     QGridLayout,
-    QHBoxLayout, QLabel, QListView, QPushButton, QScrollArea, QScrollBar,
-    QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QListView, QMessageBox, QPushButton, QScrollArea,
+    QScrollBar, QSizePolicy, QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
 )
 
 import fonts as _fonts
 import ui_glass
 from app.cache import cache_size, prune_cache
-from app.env import log
+from app.env import APP_DIR, log
 from fonts import (
     _font_family_match, _pick_family, download_font, font_library_state,
 )
@@ -37,9 +39,11 @@ from lyrics_overlay import (
     LyricOverlay, OFFSET_LIMIT, STORE_MODE, STYLE_NAMES, _load_fonts,
     autostart_enabled, combo_arrow_url, fix_combo_popup, idle_texts,
     make_app_icon, make_card, make_media_icon, make_play_icon, make_row,
-    open_startup_settings, round_pixmap, save_config, set_autostart,
+    round_pixmap, save_config, set_autostart,
 )
+from ui.winframe import open_startup_settings
 from ui.saver import AmbientSaver, SaverPreview
+from ui.settings_model import SettingsGroup, SettingsRow, default_groups
 from ui.widgets import Segmented, Switch, ThemeSwatches, _WheelToScroll
 from ui.leibox_widgets import BlisterCombo, StarSlider
 from ui_theme import (
@@ -104,6 +108,85 @@ class SettingsPanel(QWidget):
     def insert_top_widget(self, widget):
         """在滚动内容顶部插入一个外部组件（嵌入设置页的「应用主题」小条）。"""
         self._content_layout.insertWidget(0, widget)
+
+    def _group_label(self, key: str):
+        titles = {group.key: group.title for group in default_groups()}
+        label = QLabel(_tr(titles.get(key, key)))
+        label.setObjectName("settingsGroup")
+        return label
+
+    @staticmethod
+    def _fit_seg(seg) -> None:
+        """分段器按选项文字收窄，不占满整行。
+
+        原来写死 280/320：在 880 宽的设置列里，两三个短词被摊成一条横幅，
+        选中块比右边真正的开关还抢眼。sizeHint 已按「每段 max(64, 字宽+18)」
+        算好内容宽度，直接用它，切语言后字段变长也能跟着重算。
+        """
+        seg.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        seg.setFixedWidth(seg.sizeHint().width())
+
+    def build_from(self, groups: list) -> None:
+        """数据驱动追加设置分组：新增设置项只追加 SettingsRow，不改布局代码。"""
+        for group in groups:
+            section, body = make_card(group.title)
+            for row in group.rows:
+                if row.constraint is not None and not row.constraint():
+                    continue
+                widget = self._control_for_row(row)
+                if widget is None:
+                    continue
+                body.addWidget(make_row(row.label, widget, hint=row.hint))
+            self._content_layout.addWidget(section)
+
+    def _control_for_row(self, row: SettingsRow):
+        kind = row.control
+        widget = None
+        if kind == "switch":
+            widget = Switch(bool(row.getter() if row.getter else False))
+            widget.set_accent(self._chrome_accent)
+            if row.setter is not None:
+                widget.toggled.connect(lambda value: row.setter(value))
+            self._switches.append(widget)
+        elif kind == "slider":
+            widget = StarSlider()
+            widget.set_accent(self._chrome_accent)
+            widget.setRange(int(row.minimum), int(row.maximum))
+            if row.getter is not None:
+                widget.setValue(int(row.getter()))
+            if row.setter is not None:
+                widget.valueChanged.connect(lambda value: row.setter(value))
+            self._sliders.append(widget)
+        elif kind == "segmented":
+            current = row.getter() if row.getter else None
+            widget = Segmented(list(row.options), current, h=30)
+            widget.set_accent(self._chrome_accent)
+            if row.setter is not None:
+                widget.changed.connect(lambda value: row.setter(value))
+            self._segs.append(widget)
+            self._fit_seg(widget)
+        elif kind == "combo":
+            widget = BlisterCombo()
+            for value, text in row.options:
+                widget.addItem(text, value)
+            if row.getter is not None:
+                widget.setCurrentIndex(max(0, widget.findData(row.getter())))
+            if row.setter is not None:
+                widget.currentIndexChanged.connect(
+                    lambda _index: row.setter(widget.currentData()))
+            self._combos.append(widget)
+        elif kind == "button":
+            text = row.options[0][1] if row.options else row.label
+            widget = QPushButton(text)
+            widget.setObjectName("ghost")
+            widget.setCursor(Qt.PointingHandCursor)
+            if row.setter is not None:
+                widget.clicked.connect(lambda: row.setter(None))
+        if widget is not None and self._theme is not None:
+            setter = getattr(widget, "set_theme", None)
+            if callable(setter):
+                setter(self._theme)
+        return widget
 
     def _fade_duration(self) -> int:
         manager = getattr(self.ov, "theme_manager", None)
@@ -315,24 +398,37 @@ class SettingsPanel(QWidget):
         content.setObjectName("content")
         outer = QHBoxLayout(content)
         if self.embedded:
-            # 右边留出滚动条的槽位：否则手柄会压在卡片右边缘上
-            outer.setContentsMargins(28, 16, 10, 0)
+            # 左右等距：滚动条压在右缘时内容才不会看着偏左
+            outer.setContentsMargins(28, 16, 28, 0)
         else:
             outer.setContentsMargins(14, 12, 14, 24)
         outer.setSpacing(0)
         col = QWidget()
         col.setObjectName("settingsCol")
         col.setMaximumWidth(880)
-        outer.addStretch(1)
         outer.addWidget(col)
-        outer.addStretch(1)
         cv = QVBoxLayout(col)
         cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(14)
         self._content_layout = cv
         scroll.setWidget(content)
         self._content = content
-        root.addWidget(scroll, 1)
+        # 阅读栏整条居中（含滚动条）：此前只居中内容列，滚动条仍贴在面板
+        # 最右缘，和内容之间空出 80px，看着像滚动条不属于这一页。
+        # 940 = 880 内容 + 左右边距，实测内容最小宽 678，最小窗口也不会裁切。
+        holder = QWidget()
+        holder.setObjectName("settingsHolder")
+        hl = QHBoxLayout(holder)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        scroll.setMaximumWidth(940)
+        scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        hl.addStretch(1)
+        hl.addWidget(scroll, 20)
+        hl.addStretch(1)
+        root.addWidget(holder, 1)
+
+        cv.addWidget(self._group_label("playback"))
 
         # ---- 悬浮窗（最高频入口，排在最前）----
         c4, l4 = make_card(_tr("悬浮窗"))
@@ -342,7 +438,7 @@ class SettingsPanel(QWidget):
         self.dm_seg.changed.connect(self._on_display_seg)
         self._segs.append(self.dm_seg)
         # 两个短选项不该铺满整行（选中块会变成一条横幅），按内容收窄靠右。
-        self.dm_seg.setFixedWidth(280)
+        self._fit_seg(self.dm_seg)
         l4.addWidget(make_row(_tr("显示模式"), self.dm_seg))
         self.glow_check = self._switch(ov.glow, ov.set_glow)
         self.pfade_check = self._switch(ov.pause_fade, ov.set_pause_fade)
@@ -393,7 +489,7 @@ class SettingsPanel(QWidget):
         self.saver_seg.set_accent(self._chrome_accent)
         self.saver_seg.changed.connect(self._on_saver_style)
         self._segs.append(self.saver_seg)
-        self.saver_seg.setFixedWidth(320)
+        self._fit_seg(self.saver_seg)
         l5.addWidget(make_row(_tr("屏保风格"), self.saver_seg))
         # 预览缩略图 + 右侧说明/主操作：预览左缘与卡片内边距对齐。
         self.saver_preview = SaverPreview()
@@ -432,6 +528,8 @@ class SettingsPanel(QWidget):
         _saver_row.addLayout(side, 1)
         l5.addLayout(_saver_row)
         cv.addWidget(c5)
+
+        cv.addWidget(self._group_label("lyrics"))
 
         # ---- 歌词同步 ----
         c1, l1 = make_card(_tr("歌词同步"))
@@ -508,7 +606,7 @@ class SettingsPanel(QWidget):
         self.color_seg.set_accent(self._chrome_accent)
         self.color_seg.changed.connect(self._on_color_mode)
         self._segs.append(self.color_seg)
-        self.color_seg.setFixedWidth(280)
+        self._fit_seg(self.color_seg)
         l7.addWidget(make_row(_tr("取色方式"), self.color_seg))
         self.swatches = ThemeSwatches(ov.color_theme)
         self.swatches.set_mode(ov.color_mode)
@@ -552,6 +650,8 @@ class SettingsPanel(QWidget):
         l3.addWidget(self.font_status)
         cv.addWidget(c3)
 
+        cv.addWidget(self._group_label("data"))
+
         # ---- 系统 ----
         c6, l6 = make_card(_tr("系统"))
         # 语言（多语言商店版：下拉即切，立即生效）
@@ -587,6 +687,16 @@ class SettingsPanel(QWidget):
             self.keep_check.hide()
         self.hk_check = self._switch(ov.hotkeys_on, ov.set_hotkeys)
         l6.addWidget(make_row(_tr("全局快捷键"), self.hk_check, hint=_tr("默认关闭")))
+
+        # DawnUI 组件库：180 个纯 HTML / CSS / JS 微交互。
+        # PySide6 没法直接跑网页组件，这里用系统浏览器打开随包分发的静态库，
+        # 方便对照它的按钮、开关、滑块和加载动效，再决定往 Qt 里移植哪几个。
+        b_dawn = QPushButton(_tr("DawnUI 组件库"))
+        b_dawn.setObjectName("ghost")
+        b_dawn.setCursor(Qt.PointingHandCursor)
+        b_dawn.clicked.connect(self._open_dawnui)
+        l6.addWidget(make_row(_tr("界面实验室"), b_dawn,
+                              hint=_tr("180 个网页微交互，浏览器打开")))
 
         # 缓存清理：让用户看得见占用了多少、并且能一键清掉。
         # 商店政策 10.2.7/10.5.1 要求用户对自己的本地数据有完整控制权，
@@ -653,6 +763,9 @@ class SettingsPanel(QWidget):
         l6.addWidget(keys_row)
         cv.addWidget(c6)
 
+        # 「关于」分组下只有一张同名卡片，眉标和卡片标题逐字重复，
+        # 页面上就是连着两行「关于」。这里只留卡片标题。
+
         # ---- 关于 ----
         # 反馈渠道：商店版也要有可联系的邮箱（政策要求提供支持方式），
         # 点一下直接拉起系统邮件客户端。
@@ -661,8 +774,7 @@ class SettingsPanel(QWidget):
         b_mail.setObjectName("ghost")
         b_mail.setCursor(Qt.PointingHandCursor)
         b_mail.setToolTip(_tr("点击写邮件"))
-        b_mail.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("mailto:3543601929@qq.com")))
+        b_mail.clicked.connect(self._open_feedback_mail)
         l8.addWidget(make_row(_tr("反馈邮箱"), b_mail,
                               hint=_tr("问题反馈、功能建议都可以发这里")))
         l8.addWidget(make_row(_tr("版本"), QLabel("v%s" % APP_VERSION)))
@@ -908,6 +1020,22 @@ class SettingsPanel(QWidget):
         self.ov.set_saver_style(key)
         self._update_saver_preview()
 
+    def _confirm_destructive(self, title: str, text: str) -> bool:
+        """破坏性操作的二次确认；取消返回 False，调用方必须直接返回。"""
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setText(text)
+        box.setStandardButtons(QMessageBox.Cancel | QMessageBox.Yes)
+        box.setDefaultButton(QMessageBox.Cancel)
+        theme = getattr(self, "_theme", None)
+        if theme is not None:
+            try:
+                import ui_theme
+                box.setStyleSheet(ui_theme.build_qss(theme, "overlay"))
+            except Exception:
+                pass
+        return box.exec() == QMessageBox.Yes
+
     def _cache_btn_text(self):
         """按钮上直接显示缓存占用量，用户不必去翻目录才知道占了多少"""
         try:
@@ -925,6 +1053,10 @@ class SettingsPanel(QWidget):
         return _tr("清理缓存（%d 首 / %s）") % (n, size)
 
     def _on_clear_cache(self):
+        if not self._confirm_destructive(
+                _tr("清理歌词缓存"),
+                _tr("确定清理本机全部歌词缓存吗？此操作不会影响设置与听歌记录。")):
+            return
         failed = 0
         try:
             failed = prune_cache(force=True) or 0
@@ -963,6 +1095,10 @@ class SettingsPanel(QWidget):
         save_config(self.ov.cfg)
 
     def _on_clear_listening(self):
+        if not self._confirm_destructive(
+                _tr("清空听歌数据"),
+                _tr("确定删除本机全部听歌统计吗？此操作不可恢复。")):
+            return
         try:
             # Settle and reset the tracker before deleting the store. Calling a
             # non-final flush here leaves the old session in memory, so the next
@@ -976,6 +1112,64 @@ class SettingsPanel(QWidget):
                                      QSystemTrayIcon.Information, 1800)
         except Exception:
             log("clear listening data failed:\n" + traceback.format_exc())
+
+    def _open_dawnui(self):
+        """用系统浏览器打开随包分发的 DawnUI 全量组件库。
+
+        源码运行在 `assets/dawnui/`；PyInstaller 打包后在 `_MEIPASS/dawnui/`。
+        找不到或没有默认浏览器时，把路径放进剪贴板并明确提示，避免点了没反应。
+        """
+        candidates = [os.path.join(APP_DIR, "assets", "dawnui"),
+                      os.path.join(getattr(sys, "_MEIPASS", ""), "dawnui")]
+        target = None
+        for base in candidates:
+            path = os.path.join(base, "components", "index.html")
+            if os.path.isfile(path):
+                target = path
+                break
+        if target is None:
+            self.ov._notify(_tr("桌面歌词"), _tr("未找到 DawnUI 组件库文件"),
+                            QSystemTrayIcon.Warning, 3000)
+            return
+        try:
+            if QDesktopServices.openUrl(QUrl.fromLocalFile(target)):
+                return
+        except Exception:
+            log("open DawnUI failed:\n" + traceback.format_exc())
+        try:
+            from PySide6.QtWidgets import QApplication
+            QApplication.clipboard().setText(os.path.dirname(target))
+        except Exception:
+            log("copy DawnUI path failed:\n" + traceback.format_exc())
+            return
+        self.ov._notify(_tr("桌面歌词"),
+                        _tr("未检测到浏览器，组件库路径已复制"),
+                        QSystemTrayIcon.Information, 3000)
+
+    def _open_feedback_mail(self):
+        """打开反馈邮箱；系统没有邮件客户端时不能点了没反应。
+
+        QDesktopServices.openUrl(mailto:) 在没注册邮件客户端的机器上
+        直接返回 False —— 用户点一下什么都不发生，会以为按钮坏了。
+        这里兜底：把邮箱写进剪贴板并明确告知，用户可以直接粘到网页邮箱。
+        """
+        address = "3543601929@qq.com"
+        opened = False
+        try:
+            opened = bool(QDesktopServices.openUrl(QUrl("mailto:" + address)))
+        except Exception:
+            opened = False
+        if opened:
+            return
+        try:
+            from PySide6.QtWidgets import QApplication
+            QApplication.clipboard().setText(address)
+        except Exception:
+            log("copy feedback address failed:\n" + traceback.format_exc())
+            return
+        self.ov._notify(_tr("桌面歌词"),
+                        _tr("未检测到邮件客户端，邮箱已复制：%s") % address,
+                        QSystemTrayIcon.Information, 2600)
 
     def _update_saver_preview(self):
         """把当前屏保风格渲染成小预览图，给面板里的切换提供即时可见反馈"""
@@ -1140,6 +1334,7 @@ class SettingsPanel(QWidget):
         for sg in self._segs:
             sg.set_accent(self._chrome_accent)
             sg.set_theme(theme)
+            self._fit_seg(sg)
         self._apply_qss()
         self._refresh_media_icons()
         self._refresh_play_state()
@@ -1202,6 +1397,12 @@ class SettingsPanel(QWidget):
         QLabel#rowhint { color: __MUTED__; font-size: 12px; }
         QLabel#cardtitle { color: __TEXT__; font-size: 15px; font-weight: 600;
                            padding: 4px 0 2px 0; }
+        /* 分组眉标必须比卡片标题矮一级：主题表里那条 settingsGroup 规则
+           在嵌入页里被本页 QSS 盖掉了，实测渲染成 14px 纯黑粗体，和下面
+           15px 的卡片标题几乎一样 —— 「播放 / 悬浮窗」看着像两个空标题。 */
+        QLabel#settingsGroup { color: __MUTED__; font-size: 11px;
+                               font-weight: 700; letter-spacing: 1.4px;
+                               padding: 14px 0 0 1px; }
         QLabel#cardhint { color: __MUTED__; font-size: 12px; padding-bottom: 2px; }
         QFrame#card { background: transparent; border: none; }
         QFrame#setrow { border: none; border-bottom: 1px solid __DIVIDER__; }

@@ -41,8 +41,19 @@ def _settle_memory():
     except Exception:
         pass
     try:
-        handle = ctypes.windll.kernel32.GetCurrentProcess()
-        ctypes.windll.psapi.SetProcessWorkingSetSize(handle, -1, -1)
+        # 伪句柄 -1 必须按 HANDLE（64 位）取回：ctypes 默认 restype=c_int 会把它
+        # 截成 0xFFFFFFFF，SetProcessWorkingSetSize 拿到无效句柄直接失败。
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        psapi.SetProcessWorkingSetSize.argtypes = [wintypes.HANDLE,
+                                                   ctypes.c_size_t,
+                                                   ctypes.c_size_t]
+        psapi.SetProcessWorkingSetSize.restype = wintypes.BOOL
+        psapi.SetProcessWorkingSetSize(k32.GetCurrentProcess(),
+                                       ctypes.c_size_t(-1).value,
+                                       ctypes.c_size_t(-1).value)
     except Exception:
         pass
 
@@ -79,7 +90,7 @@ def run(argv=None) -> int:
         if runtime._request_wake():
             import time
 
-            deadline = time.time() + 1.6
+            deadline = time.time() + 3.0
             while time.time() < deadline and os.path.exists(runtime.WAKE_SIG):
                 time.sleep(0.05)
             if not os.path.exists(runtime.WAKE_SIG):
@@ -89,23 +100,23 @@ def run(argv=None) -> int:
         if runtime._request_takeover():
             runtime.log("旧实例已让位，v%s 接管启动" % runtime.APP_VERSION)
         else:
-            runtime.log("已有实例在运行且未响应接管请求，本次启动退出")
-            try:
-                runtime.styled_message(
-                    None,
-                    "桌面歌词",
-                    "旧版本桌面歌词仍在运行且无法自动接管。",
-                    "请右键托盘图标选择「退出」后再重新启动。",
-                    warning=True,
-                )
-            except Exception:
-                pass
+            # 不弹模态框：二次启动只是「点了一下图标」，弹一个要用户手动关闭的
+            # 对话框会留下一个 80MB 的幽灵进程（实测 2026-12-14 12:05 真机：
+            # 日志已写「本次启动退出」，进程却挂着窗口等点击）。直接记日志退出，
+            # 旧实例还在跑，用户点托盘就能用。
+            runtime.log("已有实例在运行且未响应接管请求，本次启动退出（不弹窗）")
             return 0
 
     _instance_guard = runtime._acquire_instance_mutex()
     runtime._instance_guard = _instance_guard
 
     runtime._load_fonts()
+    if os.environ.get("DS_PAINT_STATS"):
+        try:
+            from ui import paint_stats
+            paint_stats.install(runtime.log)
+        except Exception:
+            runtime.log("绘制统计启用失败:\n" + __import__("traceback").format_exc())
     _network_preflight(runtime)
     runtime.log("桌面歌词 v%s 启动（python %s）"
                 % (runtime.APP_VERSION, platform.python_version()))

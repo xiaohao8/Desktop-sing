@@ -1,0 +1,118 @@
+/* PRISM design tokens · 由 UI/src/pages/Tokens.tsx 导出（参考副本）
+ * 运行时唯一来源：prism-tokens.json（TokenStore 解析）。
+ * 本文件只用于设计与审计对照，不参与运行时换肤。
+ */
+:root {
+  color-scheme: dark;
+
+  /* color */
+  --hue: 74;
+  --accent: hsl(74 92% 62%);
+  --accent-bright: hsl(74 96% 72%);
+  --accent-text: hsl(74 92% 62%);
+  --accent-dim: hsl(74 92% 62% / 0.14);
+  --accent-line: hsl(74 92% 62% / 0.34);
+  --accent-ink: hsl(74 80% 7%);
+
+  /* surface */
+  --bg: #06070a;
+  --bg-soft: #090b0f;
+  --panel: #0c0f14;
+  --panel-2: #11151b;
+  --text: #eef1f5;
+  --text-2: #c3c9d3;
+  --muted: #838c9a;
+  --faint: #5c6470;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.14);
+  --line-3: rgba(255, 255, 255, 0.22);
+  --glass: rgba(12, 15, 20, 0.62);
+
+  /* shape */
+  --radius-scale: 1.00;
+  --r-xs: calc(6px * var(--radius-scale));
+  --r-sm: calc(10px * var(--radius-scale));
+  --r-md: calc(14px * var(--radius-scale));
+  --r-lg: calc(20px * var(--radius-scale));
+  --r-xl: calc(28px * var(--radius-scale));
+  --r-pill: 999px;
+
+  /* rhythm & motion */
+  --density: 1.00;
+  --space: calc(4px * var(--density));
+  --motion: 1.00;
+  --dur-1: calc(120ms * var(--motion));
+  --dur-2: calc(220ms * var(--motion));
+  --dur-3: calc(420ms * var(--motion));
+  --dur-4: calc(760ms * var(--motion));
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --accent-text: hsl(74 64% 27%);
+  --accent-ink: hsl(74 80% 10%);
+
+  --bg: #f3f3ef;
+  --bg-soft: #ecece7;
+  --panel: #ffffff;
+  --panel-2: #f8f8f5;
+  --text: #101114;
+  --text-2: #33363d;
+  --muted: #646a74;
+  --faint: #8b919b;
+  --line: rgba(12, 14, 18, 0.1);
+  --line-2: rgba(12, 14, 18, 0.16);
+  --line-3: rgba(12, 14, 18, 0.3);
+  --glass: rgba(255, 255, 255, 0.72);
+}
+/* aurora（青芒 · 深黑 + 亮绿）——2026-12-10 移动端参考视觉新增主题 */
+[data-theme="aurora"] {
+  color-scheme: dark;
+
+  --accent: #00FFC2;
+  --accent-bright: #33FFD0;
+  --accent-text: #00FFC2;
+  --accent-dim: rgba(0, 255, 194, 0.14);
+  --accent-line: rgba(0, 255, 194, 0.34);
+  --accent-ink: #062018;
+
+  --bg: #121212;
+  --bg-soft: #0e0e0e;
+  --panel: #1a1a1a;
+  --panel-2: #202020;
+  --text: #f5f5f7;
+  --text-2: #a0a0a8;
+  --muted: #8e8e97;
+  --faint: #5e5e66;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.16);
+  --line-3: rgba(255, 255, 255, 0.22);
+  --glass: rgba(18, 18, 18, 0.55);
+}
+
+[data-theme="aurora-light"] {
+  color-scheme: light;
+
+  --accent: #00C79A;
+  --accent-bright: #00B78D;
+  --accent-text: #007A5C;
+  --accent-dim: rgba(0, 199, 154, 0.12);
+  --accent-line: rgba(0, 199, 154, 0.34);
+  --accent-ink: #062018;
+
+  --bg: #f2f4f3;
+  --bg-soft: #eceeed;
+  --panel: #ffffff;
+  --panel-2: #ffffff;
+  --text: #101114;
+  --text-2: #33363d;
+  --muted: #646a74;
+  --faint: #9a9aa2;
+  --line: rgba(12, 14, 18, 0.1);
+  --line-2: rgba(12, 14, 18, 0.18);
+  --line-3: rgba(12, 14, 18, 0.3);
+  --glass: rgba(255, 255, 255, 0.72);
+}
