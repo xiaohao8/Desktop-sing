@@ -1187,3 +1187,70 @@ worker 占着 GIL 几十秒 → 主线程 `_on_frame` 拿不到 GIL → 47~50s �
   `..._cov1_fs13.png`（1.3× 两行不叠）、`..._cov0_fs10.png` 正常。
 - `pytest -q` 全量 **277 passed**（270 + 6 新 + 1）。
 - 重建 `dist\Desktop-sing-v2.1.3.exe` 并重启真机（见下）。
+
+## 第 41 轮（2026-12-16 13:00 ~ 15:25）：发版前复核 + v2.1.3 正式发版
+
+用户指令「修复成发版版本」→ 把工作树里全部 2.1.3 改动收口成正式 Release（GitHub 上此前最新
+Release 还是 v2.1.2，而 `update.json` / `APP_VERSION` 早已写成 2.1.3 → 更新地址 404）。
+
+### A. 发版门禁揪出的两个真 bug（均已修 + 回归）
+1. **ruff F821：`media/watcher.py::_pick_session`（@staticmethod）里的 `_note_multi` 写了
+   `self.multi_instance_count = …`** → NameError 被末尾 `except Exception: pass` 吞掉，
+   `multi_instance_count` 从没被写过 → 正在播放页的「多个实例在出声」提示与
+   `overlay_session` 的位置回退保护全部失效（第 36 轮 C 的修复其实没生效）。
+   修：`_pick_session(..., report=回调)`，`_note_multi` 只算数并 `report(cnt, sid, same, playing)`；
+   新增 `MediaWatcher._record_multi_instance()` 落账 + 10 分钟节流日志；主循环传
+   `report=self._record_multi_instance`。新增 `tests/test_multi_instance_report.py` 7 条
+   （两条都在播报 2 / 一播一停报 0 / 跨 AUMID 报 0 / 对象粘性早退也报 / 无回调不炸 /
+   落账写字段 / AST 查 `_pick_session` 里不许出现 `self`）。
+2. **`_hard_exit` 的 ctypes 原型陷阱（自检偶发 0xC0000005 与 14:48 那次卡死 10 分钟的真因）**：
+   `kernel32.GetCurrentProcess()` 不声明 restype 时 ctypes 按 `c_int` 取，伪句柄 -1 被截成
+   `0x00000000FFFFFFFF` → `TerminateProcess` 永远失败（返回 0，被忽略）→ 静默落到
+   `os._exit` → ExitProcess 跑 DllMain，14:48:39 那一次直接卡死在 DllMain：进程进 terminating
+   状态，外面 Stop-Process / taskkill 都报「没有正在运行的实例」，一直占着
+   `dist\Desktop-sing-v2.1.3.exe` 的文件锁（连构建的 copy 都 PermissionError）。
+   修：`GetCurrentProcess.restype = wintypes.HANDLE`、`TerminateProcess.argtypes/restype`
+   显式声明。实测 `_hard_exit(7)` 子进程 0.67s 以退出码 7 由内核直接终止（不再走到 os._exit）；
+   `app/bootstrap.py::_settle_memory` 的 `SetProcessWorkingSetSize` 同款句柄截断一并修（此前
+   句柄无效一直静默失败）。
+   新增两条回归：`test_hard_exit_declares_handle_prototypes`（源码护栏）与
+   `test_hard_exit_really_terminates_with_requested_code`（子进程行为验证）。
+   修复后单文件 / onedir 各 `selftest_exe.py --repeat 3` 全部 **PASS rc=0**（此前约 1/10
+   概率 0xC0000005 或被系统记成异常码）。
+
+### B. 元数据与文档
+- `CHANGELOG.md` 新增 `[2.1.3]`（播放对齐 / 稳定性与性能 / 界面三节）。
+- `update.json`：版本 2.1.3 + 6 条更新说明（播放对齐 / 稳定性 / 歌词条 / 界面 / 我的两轮）。
+- `dist/release/_release_notes_v2.1.3.md`（Release 正文：变化 / 自测 / 渠道与校验）。
+- `APP_VERSION` / `pyproject.toml` / `update.json` 三处一致（test_version_consistency）。
+
+### C. 打包与校验
+- `build_exe.py`（onefile）→ `dist\Desktop-sing.exe` 53,838,510 B（15:03；因僵尸锁，版本化
+  文件名 `dist\Desktop-sing-v2.1.3.exe` 仍是 14:48 旧构建，重启后清理）。
+- `build_exe.py --dir` → `dist\Desktop-sing-v2.1.3\`（114.8 MB，15:06）。
+- `pkg_portable.py` → `dist\release\桌面歌词-v2.1.3-免安装极速版.zip` 54,029,597 B
+  （211 文件；sha256 98913a92…）。
+- `makensis '-DPRODUCT_VER=2.1.3' installer\installer.nsi`（tauri NSIS 3.13；PowerShell 下
+  参数要加引号，否则被拆成 `PRODUCT_VER=2` + `.1.3`）→ `桌面歌词-v2.1.3-安装版.exe`
+  39,603,033 B（sha256 01f1a91d…）。
+- `sign_release.py --check` → 重写 `dist\release\SHA256SUMS.txt`（20 项，表头 v2.1.3 + ASCII 别名对照）。
+
+### D. 提交与发布
+- 本地提交 `03bd34e release: v2.1.3 …`（147 文件，+29343 −5927；assets/dawnui 与 prism 令牌入库，
+   `.tmp_*` / `build.*.log` / `store/tmp_appdata/` 不入库）。
+- `_gh_push.py xiaohao8/Desktop-sing <repo> main` → 上传 147 blobs → 远端 main = `56a048b9ed`。
+- `_gh_release.py create … v2.1.3` → Release https://github.com/xiaohao8/Desktop-sing/releases/tag/v2.1.3
+  资产：Desktop-sing-v2.1.3-setup.exe (39,603,033) / -portable.zip (54,029,597) / SHA256SUMS.txt (2424)。
+- 发布后复核：releases/latest = v2.1.3；`update.json.url` Range 请求 HTTP 206 且总长 39,603,033
+  与本地安装版一致；Release 上 SHA256SUMS 与本机清单逐字节一致；tag v2.1.3 → commit 56a048b；
+  源码 main HEAD = 56a048b。
+
+### E. 门禁与真机
+- `ruff check --no-cache --exclude .tmp .` → All checks passed。
+- `pytest -q` → **286 passed**（含本轮新增 test_idle_bar_layout 6 条、test_multi_instance_report 7 条、test_quit_hard_exit +2 条子进程行为验证）。
+- `smoke_test.py` → 全部通过。
+- 15:21:39 启动 `dist\Desktop-sing-v2.1.3\Desktop-sing.exe`（PID 61636，Responding=True，
+  日志「桌面歌词 v2.1.3 启动」，QQ 暂停不接管，按预期等真正在播的源）。
+- 遗留：僵尸进程 49336（14:48 旧构建自检卡死）在 terminating 状态无法被任何方式结束，
+  仍锁着 `dist\Desktop-sing-v2.1.3.exe`；不影响发布物与 onedir / `dist\Desktop-sing.exe`，
+  重启电脑后自动消失（之后重跑一次 `build_exe.py` 即可把版本化单文件刷新为最新）。
