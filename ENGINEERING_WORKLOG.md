@@ -1254,3 +1254,69 @@ Release 还是 v2.1.2，而 `update.json` / `APP_VERSION` 早已写成 2.1.3 →
 - 遗留：僵尸进程 49336（14:48 旧构建自检卡死）在 terminating 状态无法被任何方式结束，
   仍锁着 `dist\Desktop-sing-v2.1.3.exe`；不影响发布物与 onedir / `dist\Desktop-sing.exe`，
   重启电脑后自动消失（之后重跑一次 `build_exe.py` 即可把版本化单文件刷新为最新）。
+## 第 42 轮（2026-12-17 14:40 ~ 15:30）：代码规范整理 + i18n 真实缺陷修复
+
+用户指令「代码规范一下，精准交付」→ 把静态检查从「只拦语法错」扩成能拦真 bug 的门禁，
+全仓清零，并顺手修掉 i18n 表里三类只有切语言才会发现的问题。
+
+### A. ruff 门禁升级（ruff.toml）
+- `select`：`["E9","F63","F7","F82"]` → `["E","F","W","B"]`；`ignore`：`B008`（Qt 虚函数默认参数
+  惯例 `index=QModelIndex()`）、`E501`（行宽只给编辑器参考，不做整仓折行）。
+- 顶层 `exclude`：`.buildenv312` / `.git` / `.pytest_tmp` / `.pytest_work` / `.tmp` /
+  `.workbuddy` / `attic` / `build` / `dist` / `outputs` / `tmp` / `store/build` / `store/out`
+  （构建产物、归档脚本、第三方依赖不进校验）。
+- `per-file-ignores`：`lyrics_overlay.py`、`lyrics_view.py` 免 E402/F401（门面 re-export + 环境
+  先就位再导入）；`smoke_test.py`、`_test_*.py`、`tests/test_lyrics_matching.py` 免 E402；
+  `tests/*` 免 F401。
+
+### B. 清零 361 项（74 个文件；自动修复 102 项走 `ruff --diff` 生成补丁 + `git apply -p0`，
+     本机 ruff `--fix` 写盘被 ACL 拒绝 os error 5，改用 diff 模式同样安全）
+- 自动修复：未用导入（58）、文件尾缺换行 W292（35）、同行多导入 E401（5）、
+  `getattr(x,"c")` → `x.c`（B009）、`%` 多余命名参数 F504（ui/player_shell.py `scroll`）、
+  `lyrics_overlay.py` selftest 里重复的 `import asyncio`（F811）。
+- 手工修复（按真 bug 对待）：
+  · `lyrics/fetch.py::_lrclib_get_via_ips`：循环体里 `def _patched` 闭包捕获循环变量 `ip`（B023）
+    → 抽 `_make_patched(ip_addr)` 工厂绑定，消除「最后一个 IP 覆盖前面」的潜在错配；
+  · `integrations/hotkeys.py`：`ctypes.windll.user32` 裸表达式（B018）→ `_ = …` 显式探测；
+  · `playlists/fetch.py`：5 处 except 里抛的哨兵 `ValueError("…-playlist-api")` 补 `from None`；
+  · 歧义单字母 `l`（E741）→ `left/right`、`lum`、`line/ln`、`left/top/right/bottom`，共 10 处；
+  · 行内分号 / 冒号多语句（E702×17、E701×1）逐处拆行；未用循环变量（B007×7）→ `_`；
+  · 未用局部变量（F841×11）：`ui/leibox_widgets.py` 死变量 `lift`（悬停抬升从未参与绘制，删）、
+    `sync_site.py` 死变量 `abs_dst`（删）、`tools/real_ui_test.py` 的 `method` 原本算完就丢 →
+    补进返回字典并在 `img is None` 时不再误标 printwindow；
+    `smoke_test.py` 的 `app`/`t0`/`MED`/`LOW`/`z`、`tools/real_fullscreen_test.py` 等按语义改名或删除；
+  · `_test_wheel_guard.py`：脚本靠 `exec(..., dict(globals()))` 跑 `_WheelToScroll` 类体，
+    以前蹭顶层 `QObject/QEvent` 导入进 globals，ruff 判它们未用删掉后脚本报 NameError
+    → 显式 `ns = dict(globals(), QObject=QObject, QEvent=QEvent)`，不再依赖副作用。
+- 回归中抓到并修掉的「规范引发的坑」：ruff 删未用导入弄坏 `_test_wheel_guard.py`（上条），
+  pytest 红灯 → 修完 291 passed。
+
+### C. i18n.py 三类真实问题（F601 牵出来的）
+1. 9 处重复字典键：zh-TW/en/ja 各 2 处（`取消`、`未知歌手` 在词条表与设置页段各写一遍，值相同）
+   + 三语 `.update({...})` 里各 1 处 `这个歌单不存在、未公开或没有曲目。` 重复（其一为日文串台）；
+2. zh-TW / en 表各有 7 条**日文译文串台**（歌单导入的错误提示：`粘贴 M3U/M3U8 或歌单链接`、
+   `无法读取这个歌单…`、`这是平台链接…导出…`、`只支持歌单官方分享链接。`、
+   `没有从分享内容中找到歌单 ID…`、`歌单读取失败，请稍后重试。`、`这个平台链接暂不支持…`）
+   → 按两表各自用词习惯（連結/匯入/匯出/支援 vs Couldn't / Export / supported）重写；
+3. 缺译：zh-TW 缺 5 条（`我的`、`去听一首`、`还没有听歌记录`、`播放满 20 秒才会开始统计…`、
+   屏保说明 `四种风格均极慢…`），ja 缺 1 条（同屏保说明），导致繁体/日文界面回退简体；
+   另删掉 zh-TW 表里永不命中的死键 `播放歷史`（源文是简体 `播放历史`）。
+   修完三表 **506 键完全对齐**，假名串台 0 条（en 仅保留刻意双语的 `自动跟随系统 · Auto`）。
+
+### D. 新增守门测试 `tests/test_i18n_tables.py`（5 条）
+- 三语键集一致且条数相等；zh-TW/en 无假名；zh-TW 值非空且含汉字；
+  en 无 CJK（白名单双语标签除外）；AST 扫 i18n.py 任何 Dict 字面量不得有重复字符串键。
+
+### E. 门禁与交付
+- `ruff check --no-cache .` → **All checks passed!**（E/F/W/B 全量，非旧窄集）。
+- `pytest -q` → **291 passed**（286 + 5 条 i18n 守门）。
+- `smoke_test.py` → **全部通过**（含换歌风暴、字体下载安全、守护进程接入等 18 组）。
+- 提交 `e1d992e chore(lint): 规范代码门禁（ruff 规则扩展至 E/F/W/B）+ 修正 i18n 重复键与串台译文`
+  （75 文件，+277 / −178），已推到远端 main。
+- 重建并验收：`build_exe.py --dir` → `dist\Desktop-sing-v2.1.3\`（114.8 MB）；`build_exe.py` →
+  `dist\Desktop-sing-v2.1.3.exe`（51.3 MB）。`tools\selftest_exe.py`：目录版 1/1 PASS，单文件 3/3 PASS
+  （SMTC / fonts / font-fallback / render 5 styles / player-ui now·report·history·immersive 全 ok）。
+  坑：给自检进程设 `QT_QPA_PLATFORM=offscreen` 会让 exe 卡在 start（12 分钟无进展），
+  自检必须在正常桌面平台下跑；offscreen 只用于 pytest。
+- 清理本次构建缓存（build/ 78 MB、dist\archive 166 MB 旧构建备份、.buildtmp），
+  15:26 启动最新目录版 `dist\Desktop-sing-v2.1.3\Desktop-sing.exe` 供验收。
