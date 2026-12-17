@@ -15,7 +15,6 @@ import os
 import random
 import secrets
 import string
-import sys
 import time
 import urllib.request
 

@@ -125,7 +125,6 @@ def main():
         player.grab().save(os.path.join(outdir, "%s_now_small.png" % name))
         player.resize(1440, 860)
     # 首启欢迎对话框 + 消息框（检查 overlay QSS）
-    from PySide6.QtWidgets import QMessageBox
     from ui.panels.welcome import WelcomeDialog
     for theme_id, appearance in (("ink", "dark"), ("celadon", "light")):
         player._theme_manager.set_theme(theme_id)

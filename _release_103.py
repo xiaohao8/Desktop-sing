@@ -88,7 +88,7 @@ def main():
     print("\n== 1. 建 Release v%s ==" % VER)
     body_file = REL / ("_release_notes_v%s.md" % VER)
     mod.do_create(REPO, "v" + VER, "桌面歌词 Desktop-sing v%s" % VER, str(body_file),
-                  ["%s:%s" % (resolve(l).as_posix(), a) for l, a in ASSETS])
+                  ["%s:%s" % (resolve(src).as_posix(), dst) for src, dst in ASSETS])
     print("\n== 2. 复核 releases/latest ==")
     latest = mod.api("GET", "/repos/%s/releases/latest" % REPO)
     print("latest =", latest["tag_name"], "|", latest["name"])

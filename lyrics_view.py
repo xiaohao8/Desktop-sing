@@ -2410,11 +2410,11 @@ def _stage_accent(color) -> QColor:
     c = QColor(color)
     if not c.isValid():
         return c
-    h, l, s, a = c.getHslF()
-    if l >= 0.36:
+    h, lum, s, a = c.getHslF()
+    if lum >= 0.36:
         return c
     s = s if s < 0.05 else max(s, 0.35)
-    return QColor.fromHslF(max(0.0, h), s, 0.46 if l >= 0.18 else 0.54, a)
+    return QColor.fromHslF(max(0.0, h), s, 0.46 if lum >= 0.18 else 0.54, a)
 
 
 class NowStage(QWidget):

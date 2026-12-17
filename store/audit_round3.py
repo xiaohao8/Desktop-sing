@@ -113,14 +113,14 @@ if overlay is not None:
         panel = ov.SettingsPanel(overlay)
         print("  SettingsPanel(overlay) OK")
         check("P1.3 SettingsPanel() 构造无异常", True)
-    except Exception as e:
+    except Exception:
         check("P1.3 SettingsPanel() 构造无异常", False, traceback.format_exc().splitlines()[-1])
         panel = None
     else:
         try:
             panel.refresh()
             check("P1.4 refresh() 无异常（关键：商店版缺控件也不崩）", True)
-        except Exception as e:
+        except Exception:
             check("P1.4 refresh() 无异常（关键：商店版缺控件也不崩）", False,
                   traceback.format_exc().splitlines()[-1])
 
@@ -834,8 +834,8 @@ if os.path.isfile(_sums):
             _missing.append(_parts[1].strip())
     check("P5.18a 已发布的 SHA256SUMS 每行都指向真实存在的发布物", not _missing,
           "清单里有找不到的文件: %s" % _missing if _missing else
-          "共 %d 项" % sum(1 for l in open(_sums, encoding="utf-8")
-                           if l.strip() and not l.startswith("#")))
+          "共 %d 项" % sum(1 for ln in open(_sums, encoding="utf-8")
+                           if ln.strip() and not ln.startswith("#")))
 else:
     warn("P5.18a 还没生成 SHA256SUMS.txt",
          "跑 sign_release.py（发版时必须刷新并随 Release 发布）")
@@ -852,7 +852,7 @@ check("P5.18c 校验清单带 ASCII asset 名映射", "_ASSET_ALIASES" in _src_s
       "用户下载到的是 ASCII 名，清单里却是中文名，不写映射无法对照")
 if os.path.isfile(_sums):
     _head = open(_sums, encoding="utf-8").read().splitlines()[:8]
-    _has_map = any("←" in l and ".exe" in l for l in _head)
+    _has_map = any("←" in line and ".exe" in line for line in _head)
     check("P5.18d 清单表头真的写出了映射行", _has_map,
           "" if _has_map else "表头没有「asset 名 ← 本地名」这一行")
 

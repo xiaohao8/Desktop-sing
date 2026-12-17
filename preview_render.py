@@ -7,9 +7,7 @@ render() 抓不到内容；这里直接调用真实的 _paint_* 绘制函数（�
 用法：
     python preview_render.py
 """
-import json
 import os
-import shutil
 import sys
 import time
 

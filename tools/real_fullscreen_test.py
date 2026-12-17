@@ -93,10 +93,10 @@ def primary_monitor_rect():
 def create_probe(rect):
     """纯 Win32 全屏探针：绕开 Qt showFullScreen 只铺工作区的问题。"""
     u = _win_api()
-    l, t, r, b = rect
+    left, top, right, bottom = rect
     hwnd = u.CreateWindowExW(0, "STATIC", "FULLSCREEN PROBE",
                              0x80000000 | 0x10000000,        # WS_POPUP|VISIBLE
-                             l, t, r - l, b - t,
+                             left, top, right - left, bottom - top,
                              None, None, None, None)
     return int(hwnd or 0)
 

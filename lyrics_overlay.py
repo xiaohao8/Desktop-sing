@@ -1165,7 +1165,6 @@ def _selftest() -> int:
     结果同时写日志（%APPDATA%\\Desktop-sing\\desktop-lyrics.log），无控制台也能看。
     注意：这里不调用任何会写配置的 setter，也不会拉起守护进程，避免污染用户设置。
     """
-    import asyncio
     os.environ[SUPERVISED_ENV] = "1"        # 抑制守护进程拉起
     # 结果单独落一份文件：无控制台打包下日志是唯一出口，但不能连日志都写不出来
     _st = [os.path.join(CFG_DIR, "selftest.txt")]

@@ -6,7 +6,10 @@
   - 对照组（不装守卫）：滚轮改值（复现原 bug）
   - 下拉框弹层、非滚轮事件不受影响
 """
-import ast, io, os, sys
+import ast
+import io
+import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
@@ -21,7 +24,7 @@ cls = next(n for n in tree.body
            if isinstance(n, ast.ClassDef) and n.name == "_WheelToScroll")
 mod = ast.Module(body=[cls], type_ignores=[])
 ast.fix_missing_locations(mod)
-ns = dict(globals())
+ns = dict(globals(), QObject=QObject, QEvent=QEvent)   # exec 的类体直接引用了这两个名字
 exec(compile(mod, "ui/widgets.py:_WheelToScroll", "exec"), ns)
 WheelToScroll = ns["_WheelToScroll"]
 

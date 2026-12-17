@@ -27,7 +27,6 @@ QQ 音乐的 SMTC ``try_change_playback_position_async`` 返回 ``True`` 却完�
 """
 import ctypes
 import ctypes.wintypes as wt
-import os
 import re
 import time
 

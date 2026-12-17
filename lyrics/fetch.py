@@ -745,13 +745,13 @@ def is_info_line(text: str, singer: str = "") -> bool:
     parts = _TITLE_DASH.split(t)
     if len(parts) != 2:
         return False
-    l, r = parts[0].strip(), parts[1].strip()
-    if not l or not r:
+    left, right = parts[0].strip(), parts[1].strip()
+    if not left or not right:
         return False
     # 原 _SIDE 要求侧内无连续空白、无分隔标点（词间单个空格是允许的）
-    if _SIDE_BAD.search(l) or _SIDE_BAD.search(r):
+    if _SIDE_BAD.search(left) or _SIDE_BAD.search(right):
         return False
-    a, b = len(l), len(r)
+    a, b = len(left), len(right)
     if max(a, b) < 3:                     # 两侧都 2 字 → 多半是对仗歌词
         return False
     if abs(a - b) > 12 or min(a, b) < max(a, b) / 3.0:
@@ -1005,13 +1005,17 @@ def _lrclib_get_via_ips(url: str, timeout: float = 6.0) -> bytes:
     if not _lrclib_ip_lock.acquire(timeout=1.5):
         raise TimeoutError("lrclib 逐 IP 通道正忙，跳过本次")
     try:
+        def _make_patched(ip_addr):
+            # 把逐 IP 的解析器在工厂里绑死：直接在循环体里 def 会闭包捕获循环变量
+            def _patched(h, *a, **kw):
+                if h == host:
+                    h = ip_addr
+                return orig(h, *a, **kw)
+            return _patched
+
         for ip in ips:
             try:
-                def _patched(h, *a, **kw):
-                    if h == host:
-                        h = ip
-                    return orig(h, *a, **kw)
-                socket.getaddrinfo = _patched
+                socket.getaddrinfo = _make_patched(ip)
                 req = urllib.request.Request(url,
                                              headers={"User-Agent": _lrclib_ua()})
                 with _opener(False).open(req, timeout=timeout) as r:
@@ -1209,7 +1213,7 @@ def parse_krc(text: str):
             and not (r[0] < 14.0 and (not r[1].strip() or _CREDIT_LOOSE.search(r[1])))]
     lines = [[max(0.0, t - offset_ms / 1000.0), txt] for t, txt, _c, _r in rows]
     words = {}
-    for i, (t, txt, chunks, _r) in enumerate(rows):
+    for i, (_t, _txt, chunks, _r) in enumerate(rows):
         if len(chunks) >= 2:
             shift = offset_ms / 1000.0
             words[i] = [[max(0.0, a - shift), b, c] for a, b, c in chunks]

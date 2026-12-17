@@ -422,7 +422,7 @@ def _fetch_qq_playlist_tracks(url: str) -> list[dict]:
     try:
         payload = json.loads(_decode_playlist(data))
     except (TypeError, ValueError):
-        raise ValueError("qq-playlist-api")
+        raise ValueError("qq-playlist-api") from None
     return _parse_qq_playlist_payload(payload)
 
 
@@ -583,7 +583,7 @@ def _fetch_netease_playlist_tracks(url: str) -> list[dict]:
     try:
         payload = json.loads(_decode_playlist(data))
     except (TypeError, ValueError):
-        raise ValueError("platform-playlist-api")
+        raise ValueError("platform-playlist-api") from None
     return _parse_netease_playlist_payload(payload)
 
 
@@ -646,7 +646,7 @@ def _kugou_api_payload(params: dict) -> dict:
     try:
         payload = json.loads(_decode_playlist(data))
     except (TypeError, ValueError):
-        raise ValueError("platform-playlist-api")
+        raise ValueError("platform-playlist-api") from None
     if int(payload.get("error_code") or 0) != 0:
         raise ValueError("platform-playlist-api")
     return payload
@@ -780,7 +780,7 @@ def _fetch_kuwo_playlist_tracks(url: str) -> list[dict]:
         try:
             payload = json.loads(_decode_playlist(data))
         except (TypeError, ValueError):
-            raise ValueError("platform-playlist-api")
+            raise ValueError("platform-playlist-api") from None
         if str(payload.get("code")) != "200":
             raise ValueError("platform-playlist-api")
         block = payload.get("data") or {}
@@ -857,7 +857,7 @@ def _fetch_migu_playlist_tracks(url: str) -> list[dict]:
         try:
             payload = json.loads(_decode_playlist(data))
         except (TypeError, ValueError):
-            raise ValueError("platform-playlist-api")
+            raise ValueError("platform-playlist-api") from None
         if str(payload.get("code")) != "000000":
             raise ValueError("platform-playlist-api")
         block = payload.get("data") or {}

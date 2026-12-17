@@ -169,9 +169,12 @@ def size_delta():
 check("trans 增高", size_delta)
 print("[5] 新开关 / 锁定 / 热键")
 def toggles():
-    ov.set_glow(False); ov.set_glow(True)
-    ov.set_show_trans(False); ov.set_show_trans(True)
-    ov.set_show_time(False); ov.set_show_time(True)
+    ov.set_glow(False)
+    ov.set_glow(True)
+    ov.set_show_trans(False)
+    ov.set_show_trans(True)
+    ov.set_show_time(False)
+    ov.set_show_time(True)
     ov.set_pause_fade(True)
     ov.set_locked(True)
     assert ov.locked is True
@@ -1282,7 +1285,6 @@ check("lyric cache truncated", lyric_cache_truncated)
 print("[16o] 手动指定歌词源（换一个歌词源）")
 def lyric_source_choice():
     """轮换顺序、持久化，以及 prefer_src 真的会改变选中的候选。"""
-    import json
     import os
     import tempfile
     import media.lyrics_choice as C
@@ -1587,7 +1589,7 @@ def adaptive_repaint_rate():
     import time as _t
     import lyrics_overlay as L
     from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])     # 持有的 QApplication 实例，防止被回收
 
     ov = L.LyricOverlay(L.MediaWatcher())
     ov._hovered = False
@@ -1649,7 +1651,8 @@ def halo_cache_pixel_equal():
         ov._next_text = ov.lines[3][1]
         ov._line_t = 1.0
         ov.anchor_pos = 15.0
-        cov = QPixmap(300, 300); cov.fill(QColor("#2a3"))
+        cov = QPixmap(300, 300)
+        cov.fill(QColor("#2a3"))
         ov.cover_pix = cov
         ov.accent1 = QColor("#e87aa0")
         ov.resize(856, 247)
@@ -1675,7 +1678,7 @@ check("halo cache pixel equal", halo_cache_pixel_equal)
 print("[16y] Lyricify 匹配打分引擎（真实歌对表驱动）")
 def lyric_match_engine():
     from lyrics import match as M
-    P, VH, H, MED, LOW, NONE_ = 7, 6, 5, 4, 2, 0
+    P, VH, H, _MED, _LOW, NONE_ = 7, 6, 5, 4, 2, 0
 
     # 标题档位
     assert M.name_match("180度", "180度") == P
@@ -1772,7 +1775,7 @@ def motion_always_on():
     from PySide6.QtWidgets import QApplication
     import lyrics_overlay as L
 
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])     # 持有的 QApplication 实例，防止被回收
     ov = L.LyricOverlay(L.MediaWatcher())
     ov._hovered = False
     ov.song = {"title": "t", "artist": "a", "duration": 60.0}
@@ -2449,8 +2452,6 @@ check("qq calib dialog content", qq_calib_dialog_content)
 
 print("[17d] 幽灵会话规避：_lut_age 与 _pick_session 新鲜度排序")
 def ghost_session_pick():
-    import datetime as _dt
-    z = _dt.timezone.utc
     # 三个假会话：幽灵(PAUSED+极旧)、真在放(PLAYING+新鲜)、同 stale
     ghost = _FakeSess("QQMusic.exe", "PAUSED", 10.0, stale=999.0)
     real = _FakeSess("QQMusic.exe", "PLAYING", 120.0, stale=0.2)
@@ -2540,7 +2541,8 @@ def status_name_both_projections():
 check("status name both projections", status_name_both_projections)
 print("[18] 字体库国内镜像回退（主站挂 → 落镜像；全挂 → 抛错）")
 def mirror_fallback():
-    import io, urllib, urllib.request as _ureq, urllib.error as _uerr
+    import urllib.request as _ureq
+    import urllib.error as _uerr
     entry = {"id": "noto", "name": "测试", "mb": 0.1,
              "files": [("t.ttf", ["https://cdn.jsdelivr.net/x/t.ttf",
                                   "https://ghfast.top/https://github.com/x/t.ttf",
@@ -2556,8 +2558,11 @@ def mirror_fallback():
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def read(self, n=-1):
-                if n == -1: return self._d
-                r = self._d[:n]; self._d = self._d[n:]; return r
+                if n == -1:
+                    return self._d
+                r = self._d[:n]
+                self._d = self._d[n:]
+                return r
         class _Opener:
             def __call__(self, req, timeout=90):
                 url = req.full_url if hasattr(req, "full_url") else str(req)
@@ -2598,7 +2603,8 @@ def saver_styles():
         ov.saver_style = style
         s = L.AmbientSaver(ov)
         s.resize(640, 400)
-        pm = QPixmap(640, 400); pm.fill(Qt.transparent)
+        pm = QPixmap(640, 400)
+        pm.fill(Qt.transparent)
         s.render(pm)
         assert pm.toImage().pixelColor(2, 2).red() < 40, (style, pm.toImage().pixelColor(2, 2).red())
         s.finish()
@@ -2652,7 +2658,8 @@ def saver_switch():
     ov._open_panel()
     p = _settings_panel(ov)
     assert hasattr(p, "saver_preview"), "面板缺少 saver_preview"
-    ov.set_saver_style("bars"); p.refresh()
+    ov.set_saver_style("bars")
+    p.refresh()
     pm = p.saver_preview.pixmap()
     assert pm is not None and not pm.isNull(), "切换后预览图为空"
     ov._saver_style_actions["orbits"].trigger()   # 真实走托盘 triggered 路径
@@ -3087,7 +3094,8 @@ check("info line filter", info_line_filter)
 
 def cache_prune_report():
     """清理缓存：删不掉的文件要如实上报，不能静默说「已清理」"""
-    import shutil as _sh, tempfile as _tf
+    import shutil as _sh
+    import tempfile as _tf
     real = APP_CACHE.CACHE_DIR
     try:
         # 1) 全部可删 → 删干净、不报错
@@ -3408,7 +3416,6 @@ def async_fetch_ordering():
         ck(len(ov.lines) == 1, "封面补发不该动歌词: %r" % (ov.lines,))
 
         # --- 过期封面必须丢弃：期间用户已切歌
-        t0 = _t.perf_counter()
         ov2 = _mk_overlay()
         LF.http_get = fake_http
         _oly.fetch_lyrics = fake_fetch
@@ -3601,7 +3608,6 @@ import zipfile as _zip
 def font_download_security():
     """字体下载安全加固：来源白名单 / 路径穿越 / 非字体不喂 Qt"""
     import tempfile as _tf
-    from PySide6.QtCore import QObject as _QObject
     fails = []
 
     def ck(cond, why):
@@ -3743,7 +3749,6 @@ check("font download security", font_download_security)
 print("[27] 省电：隐藏即停帧、静止不空转重绘")
 
 def idle_power():
-    from PySide6.QtCore import QVariantAnimation
     ov.show()
     ov.song = {"title": "t", "artist": "a", "source": "qq", "cover": None}
     ov.lines = [[i * 3.0, "第%d句" % i] for i in range(20)]
@@ -4054,7 +4059,7 @@ check("popup skin", popup_skin)
 
 print("[30] UI 质感：卡拉OK柔性波前 / 质感令牌一致 / 无占位符残留")
 def ui_texture():
-    from PySide6.QtGui import QFont, QFontMetrics, QPainter, QIcon
+    from PySide6.QtGui import QFontMetrics, QPainter, QIcon
 
     # ---- karaoke_color：端点、夹取、单调 ----
     ac = QColor("#ff5c8a")
@@ -4954,7 +4959,6 @@ def watchdog_integration():
     · watchdog 不存在时回落 Python 版命令行（老产物升级兼容）；
     · 源码运行永远走 Python 版命令行（带 --supervise 标记）；
     · 仓库里必须带着 tools/watchdog.exe 与其源码（发布物要随包）。"""
-    import types
     real_frozen = getattr(sys, "frozen", None)
     real_exe = sys.executable
     real_file = sys.modules["lyrics_overlay"].__file__ if "lyrics_overlay" in sys.modules else __file__

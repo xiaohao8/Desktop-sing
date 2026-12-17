@@ -30,7 +30,6 @@ import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 
@@ -597,9 +596,9 @@ def run_makeappx(msix_path: str) -> bool:
     # /v 的逐文件日志没价值，只看错误/警告和结果行
     # （带冒号才匹配——否则 api-ms-win-core-errorhandling 这类 DLL 名会误中）
     keys = ("error:", "Error:", "ERROR:", "warning:", "Warning:", "Package creation")
-    for l in out.splitlines():
-        if any(k in l for k in keys):
-            print("   " + l)
+    for line in out.splitlines():
+        if any(k in line for k in keys):
+            print("   " + line)
     if r.returncode != 0:
         print(out[-1500:])
         return False

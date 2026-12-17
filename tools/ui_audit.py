@@ -63,8 +63,10 @@ def ink_bbox(img, dark_bg=True, thr=150):
             lum = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
             hit = lum > thr if dark_bg else lum < thr
             if hit:
-                x0 = min(x0, x); y0 = min(y0, y)
-                x1 = max(x1, x); y1 = max(y1, y)
+                x0 = min(x0, x)
+                y0 = min(y0, y)
+                x1 = max(x1, x)
+                y1 = max(y1, y)
     if x1 < 0:
         return None
     return x0, y0, x1, y1
@@ -95,7 +97,10 @@ def audit(name, widget, win, wimg, outdir, dark_bg=True, lines=None, thr=150,
         return
     # 换算回「相对控件左上角」的逻辑像素
     x0, y0, x1, y1 = [v / dpr for v in box]
-    x0 += rx; y0 += ry; x1 += rx; y1 += ry
+    x0 += rx
+    y0 += ry
+    x1 += rx
+    y1 += ry
     bw, bh = x1 - x0 + 1, y1 - y0 + 1
     cx, cy = (x0 + x1 + 1) / 2.0, (y0 + y1 + 1) / 2.0
     dx, dy = cx - w / 2.0, cy - h / 2.0

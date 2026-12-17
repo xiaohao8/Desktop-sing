@@ -18,7 +18,6 @@ QQ 音乐的 SMTC seek 假成功、进度条点击也拿不到可靠坐标（实
 纯逻辑（plan / parse_combo）不依赖任何 Win32，可完整单测。
 """
 import ctypes
-import ctypes.wintypes as wt
 
 MAX_PRESSES = 120
 

@@ -4,16 +4,15 @@
 从 lyrics_overlay 抽出，供设置面板与屏保预览复用。
 """
 from PySide6.QtCore import (
-    QEvent, QEasingCurve, QObject, QPointF, QRectF, QSize, Qt,
+    QEvent, QEasingCurve, QObject, QRectF, QSize, Qt,
     QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
+    QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
     QPainterPath, QPen,
 )
 from PySide6.QtWidgets import (
-    QAbstractScrollArea, QApplication, QComboBox, QScrollArea, QScrollBar,
-    QSizePolicy, QSlider, QWidget,
+    QApplication, QComboBox, QScrollArea, QSizePolicy, QSlider, QWidget,
 )
 
 import ui_theme

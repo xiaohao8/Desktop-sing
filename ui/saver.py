@@ -8,7 +8,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath,
+    QBrush, QColor, QCursor, QFontMetrics, QPainter, QPainterPath,
     QPen, QRadialGradient,
 )
 from PySide6.QtWidgets import QApplication, QLabel, QWidget

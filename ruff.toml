@@ -1,8 +1,41 @@
+# 静态检查配置（ruff）。CI 与本地、pre-commit 共用这一份。
+#
+# 规则集：E（pycodestyle 错误）+ W（pycodestyle 警告）+ F（pyflakes）+ B（flake8-bugbear）。
+#   · 只做正确性/整洁性门禁，不做纯风格重排（引号、导入排序、行宽等）——历史代码量大，
+#     整仓重排的 diff 会淹没真正的修复。行宽 line-length 只给编辑器做参考。
+#   · B008（函数默认参数里调用函数）忽略：Qt 虚函数签名惯例（如 index=QModelIndex()），
+#     不是缺陷。
 target-version = "py38"
 line-length = 100
 
+# 只检查项目自身源码；以下目录是构建产物 / 归档 / 第三方依赖，不参与门禁。
+exclude = [
+    ".buildenv312",
+    ".git",
+    ".pytest_tmp",
+    ".pytest_work",
+    ".tmp",
+    ".workbuddy",
+    "attic",
+    "build",
+    "dist",
+    "outputs",
+    "tmp",
+    "store/build",
+    "store/out",
+]
+
 [lint]
-select = ["E9", "F63", "F7", "F82"]
+select = ["E", "F", "W", "B"]
+ignore = ["B008", "E501"]
 
 [lint.per-file-ignores]
+# 入口门面：环境变量/路径先就位再导入；成批 re-export 给测试与工具用（F401 是设计）。
+"lyrics_overlay.py" = ["E402", "F401"]
+# 视图模块：模块级 QPixmapCache 配置夹在导入之间；底部 re-export 歌单模块给旧调用方。
+"lyrics_view.py" = ["E402", "F401"]
+# 冒烟 / 遗留自测脚本：必须先设环境变量与 sys.path 再导入被测模块。
+"smoke_test.py" = ["E402"]
+"_test_*.py" = ["E402"]
+"tests/test_lyrics_matching.py" = ["E402"]
 "tests/*" = ["F401"]

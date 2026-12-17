@@ -7,7 +7,7 @@ from motion_policy import MotionPolicy
 def test_motion_policy_is_always_enabled():
     assert MotionPolicy.enabled is True
     for theme_id in T.RELEASED_THEME_IDS:
-        for appearance, theme in T.THEMES[theme_id].items():
+        for _appearance, theme in T.THEMES[theme_id].items():
             assert MotionPolicy.duration(theme, "m_fast") == theme.m_fast
             assert MotionPolicy.duration(theme, "m_base") == theme.m_base
             assert MotionPolicy.duration(theme, "m_slow") == theme.m_slow

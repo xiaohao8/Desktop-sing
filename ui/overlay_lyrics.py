@@ -21,7 +21,6 @@ from PySide6.QtGui import QCursor, QPainter, QPixmap
 from PySide6.QtWidgets import QSystemTrayIcon
 
 import app.win_process as _win
-import lyrics.fetch as _lf
 import media.lyrics_choice as _lyrics_choice
 from app.env import CACHE_DIR, log
 from app import env as _env
@@ -697,7 +696,6 @@ class OverlayLyricsMixin:
         142 条线程 / Not Responding 这种事，事后只能看到「日志停在半句」；
         有了这份转储，下一次卡死能直接指出是哪个线程、卡在哪个调用上。
         """
-        import sys
         while True:
             time.sleep(5.0)
             try:

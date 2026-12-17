@@ -2,25 +2,23 @@
 """设置面板：卡片式现代 UI（主题 / 歌词 / 桌面 / 屏保 / 系统）。"""
 from __future__ import annotations
 
-import io
 import os
 import sys
 import threading
 import traceback
 
 from PySide6.QtCore import (
-    QEvent, QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QUrl,
+    QSize, Qt, QTimer, QUrl,
     QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QPainter, QPen,
-    QPixmap,
+    QColor, QDesktopServices, QFontDatabase, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFrame, QGraphicsOpacityEffect,
+    QComboBox, QFrame, QGraphicsOpacityEffect,
     QGridLayout,
-    QHBoxLayout, QLabel, QListView, QMessageBox, QPushButton, QScrollArea,
-    QScrollBar, QSizePolicy, QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QSlider, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 import fonts as _fonts
@@ -43,7 +41,7 @@ from lyrics_overlay import (
 )
 from ui.winframe import open_startup_settings
 from ui.saver import AmbientSaver, SaverPreview
-from ui.settings_model import SettingsGroup, SettingsRow, default_groups
+from ui.settings_model import SettingsRow, default_groups
 from ui.widgets import Segmented, Switch, ThemeSwatches, _WheelToScroll
 from ui.leibox_widgets import BlisterCombo, StarSlider
 from ui_theme import (

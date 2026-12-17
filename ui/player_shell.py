@@ -594,7 +594,7 @@ class QueuePanel(QWidget):
                "hover": theme.surface_hover, "soft": theme.accent_soft,
                "accent": accent, "raised": theme.surface_raised,
                "sunken": theme.surface_sunken,
-               "scroll": theme.scrollbar_handle})
+               })
 
     def retranslate(self):
         self.title.setText(self._tr("播放队列"))

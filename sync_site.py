@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
-import shutil
 import subprocess
 import sys
 
@@ -111,7 +110,6 @@ def collect(src_dir: str, dst_dir: str):
 
     for rel, abs_src in sorted(src.items()):
         s_bytes = read_norm(abs_src)
-        abs_dst = os.path.join(dst_dir, rel.replace("/", os.sep))
         if rel not in dst:
             to_write.append((rel, "新增", f"{fmt_size(len(s_bytes))}"))
             continue
@@ -242,10 +240,12 @@ def main() -> int:
         print("\n提交并推送部署仓库 ...")
         rc = git(dst_dir, "add", "-A")
         if rc != 0:
-            print("[FAIL] git add 失败"); return rc
+            print("[FAIL] git add 失败")
+            return rc
         rc = git(dst_dir, "status", "--short")
         if rc != 0:
-            print("[FAIL] git status 失败"); return rc
+            print("[FAIL] git status 失败")
+            return rc
         rc = git(dst_dir, "commit", "-m", "同步官网与隐私政策（源：Desktop-sing/site）")
         if rc != 0:
             print("[WARN] 没有可提交的改动，或提交失败（若确实无需提交属正常）。")

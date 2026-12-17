@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """i18n 功能验证：切换语言后托盘菜单 / 占位文案 / 翻译表真实生效。"""
-import os, sys
+import os
+import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP_DIR)
@@ -90,7 +91,8 @@ for lang in ("zh-CN", "zh-TW", "en", "ja"):
       (lang, rows))
     settings.close()
 L.set_ui_lang("zh-CN")
-L._source_mark("qq", False); L._source_mark("qq", False)
+L._source_mark("qq", False)
+L._source_mark("qq", False)
 ck("源健康计数", L._SOURCE_HEALTH["qq"]["fail"] == 2)
 ck("score 罚分生效", L.score_lyrics([[0.0, "a"], [999999.0, "b"]], {}, [], 200.0) < 0)
 

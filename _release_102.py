@@ -13,10 +13,7 @@
 """
 import hashlib
 import importlib.util
-import json
-import os
 import sys
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -108,7 +105,7 @@ def main():
     print("\n== 1. 建 Release v%s ==" % VER)
     body_file = REL / ("_release_notes_v%s.md" % VER)
     mod.do_create(REPO, "v" + VER, "桌面歌词 Desktop-sing v%s" % VER, str(body_file),
-                  ["%s:%s" % (resolve(l).as_posix(), a) for l, a in ASSETS])
+                  ["%s:%s" % (resolve(src).as_posix(), dst) for src, dst in ASSETS])
     print("\n== 2. 把旧编号标为预发布 ==")
     for t in SUPERSEDED:
         mark_prerelease(mod, t)

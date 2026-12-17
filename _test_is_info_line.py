@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """验证 is_info_line 修复：超长行零回溯 + 标题行判定行为不变"""
-import re, time, sys
+import re
+import time
+import sys
 
 # ---- 复刻修复后的实现（与 lyrics_overlay.py 同步） ----
 _CREDIT_PAT = re.compile(
@@ -21,12 +23,12 @@ def is_info_line(text):
     parts = _TITLE_DASH.split(t)
     if len(parts) != 2:
         return False
-    l, r = parts[0].strip(), parts[1].strip()
-    if not l or not r:
+    left, right = parts[0].strip(), parts[1].strip()
+    if not left or not right:
         return False
-    if _SIDE_BAD.search(l) or _SIDE_BAD.search(r):
+    if _SIDE_BAD.search(left) or _SIDE_BAD.search(right):
         return False
-    a, b = len(l), len(r)
+    a, b = len(left), len(right)
     if max(a, b) < 3:
         return False
     if abs(a - b) > 12 or min(a, b) < max(a, b) / 3.0:
@@ -110,5 +112,6 @@ chk("带空格的歌词行", is_info_line("我 在 这 里 等 你"), False)
 
 print()
 if fails:
-    print("FAILED:", fails); sys.exit(1)
+    print("FAILED:", fails)
+    sys.exit(1)
 print("ALL PASS")

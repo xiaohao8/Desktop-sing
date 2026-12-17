@@ -10,11 +10,9 @@
   python _gh_release.py create <repo> <tag> <name> <body_file> <asset_path>[:asset_name] ...
   python _gh_release.py list   <repo>
 """
-import base64
 import ctypes
 import json
 import mimetypes
-import os
 import subprocess
 import sys
 import time

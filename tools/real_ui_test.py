@@ -36,8 +36,7 @@ with open(os.path.join(CFG_DIR, "config.json"), "w", encoding="utf-8") as f:
 
 sys.path.insert(0, ROOT)
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal  # noqa: E402
-from PySide6.QtGui import QColor, QPixmap  # noqa: E402
+from PySide6.QtCore import QObject, Qt, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import lyrics_overlay as L  # noqa: E402
@@ -159,7 +158,8 @@ def grab(win, outdir, name, prefer_print=False):
     method = "screen"
     if prefer_print or win.testAttribute(Qt.WA_TranslucentBackground):
         img = _print_window_image(hwnd)
-        method = "printwindow"
+        if img is not None:
+            method = "printwindow"
     if img is None:
         rect = wintypes.RECT()
         ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
@@ -175,6 +175,7 @@ def grab(win, outdir, name, prefer_print=False):
             colors.add(img.getpixel((x, y)))
     return {
         "name": name,
+        "method": method,
         "path": path,
         "size": [img.width, img.height],
         "distinct_colors": len(colors),

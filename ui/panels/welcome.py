@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """首次运行欢迎对话框。"""
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QIcon, QPainter
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
                                QVBoxLayout, QWidget)
 

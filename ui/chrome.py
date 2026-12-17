@@ -3,14 +3,14 @@
 import os
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath,
-    QPen, QPixmap, QPolygonF,
+    QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFrame, QLabel, QMenu, QMessageBox,
-    QPushButton, QSizePolicy, QVBoxLayout, QHBoxLayout, QWidget,
+    QComboBox, QFrame, QLabel, QMessageBox,
+    QSizePolicy, QVBoxLayout, QHBoxLayout, QWidget,
 )
 
 import ui_theme

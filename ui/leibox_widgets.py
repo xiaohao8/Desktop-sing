@@ -550,7 +550,6 @@ class TactileButton(QPushButton):
         pressed = self.isDown()
         hover = self.underMouse() and self.isEnabled()
         down = 1.0 if pressed else 0.0
-        lift = 0.0 if not hover else 1.0
 
         bg = _tok(self._theme, "surface_raised", "#ffffff")
         ink = _tok(self._theme, "text", "#1b1a18")
@@ -1112,7 +1111,7 @@ class CrumpledPaper(QWidget):
         import random
         rnd = random.Random(4096)
         cx, cy = r.center().x(), r.center().y()
-        for i in range(9):
+        for _ in range(9):
             a0 = rnd.uniform(0, math.tau)
             a1 = a0 + rnd.uniform(0.5, 1.2)
             reach = r.width() * rnd.uniform(0.5, 0.85)
@@ -1129,7 +1128,7 @@ class CrumpledPaper(QWidget):
             p.drawPath(tri)
         # 折痕线
         p.setBrush(Qt.NoBrush)
-        for i in range(7):
+        for _ in range(7):
             a = rnd.uniform(0, math.tau)
             col = QColor(0, 0, 0, int(13 * (1.0 - k * 0.7)))
             p.setPen(QPen(col, 1))

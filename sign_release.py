@@ -240,7 +240,7 @@ def check_files(files, write_sums=True):
     print(align("文件", width) + "  " +
           align("SHA256（前 32 位）", 34) + "签名状态")
     print("-" * (width + 60))
-    for name, size, digest, code, text, _pub in rows:
+    for name, _size, digest, _code, text, _pub in rows:
         print(align(name, width) + "  " + align(digest[:32], 34) + text)
     pub_rows = [r for r in rows if r[5]]
     if write_sums and pub_rows:

@@ -45,8 +45,8 @@ sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
 import lyrics_overlay as ov  # noqa: E402
-from PySide6.QtCore import Qt, QTimer  # noqa: E402
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QLinearGradient  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtGui import QColor, QPainter, QPixmap, QLinearGradient  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "shots")

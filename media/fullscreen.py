@@ -6,7 +6,6 @@
 Alt+Tab 到普通窗口也不会让歌词闪没。
 """
 import ctypes
-import os
 from ctypes import wintypes
 
 TOLERANCE = 2          # 像素：允许边框/DPI 取整误差

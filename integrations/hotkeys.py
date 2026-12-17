@@ -75,7 +75,7 @@ class GlobalHotkeys(QObject):
         if self._running:
             return True
         try:
-            ctypes.windll.user32
+            _ = ctypes.windll.user32        # 探测 Win32 API 是否可加载
         except Exception:
             return False
         self._running = True
